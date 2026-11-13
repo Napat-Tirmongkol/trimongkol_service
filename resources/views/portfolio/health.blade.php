@@ -74,11 +74,26 @@
                     </div>
                 </div>
 
-                <div class="rounded-2xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center gap-2">
-                    <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span class="text-xs font-mono text-slate-300">
-                        {{ $totalDays }} วันที่บันทึก
-                    </span>
+                <div id="health-last-sync-badge" class="rounded-2xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center gap-3">
+                    <span class="h-2.5 w-2.5 shrink-0 rounded-full {{ $lastSyncedAt ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600' }}"></span>
+                    <div class="leading-tight">
+                        <div class="text-xs font-mono text-slate-300">
+                            {{ $totalDays }} วันที่บันทึก
+                        </div>
+                        <div id="health-last-sync-time" class="mt-0.5 text-[11px] font-mono text-slate-400">
+                            @if ($lastSyncedAt)
+                                ซิงก์ล่าสุด:
+                                <span class="text-slate-200 font-semibold" title="{{ $lastSyncedAt->format('Y-m-d H:i:s T') }}">
+                                    {{ $lastSyncedAt->format('d/m/Y H:i:s') }} น.
+                                </span>
+                                @if (!empty($lastSyncedAtRelative))
+                                    <span class="text-emerald-400">({{ $lastSyncedAtRelative }})</span>
+                                @endif
+                            @else
+                                ซิงก์ล่าสุด: ยังไม่มีข้อมูล
+                            @endif
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -558,6 +573,9 @@
                 </h3>
                 <p class="text-xs text-slate-400 mt-0.5">
                     บันทึกจาก Samsung Galaxy Watch 7 • เรียงจากวันล่าสุด (แสดงทีละ 10 วัน)
+                    @if ($lastSyncedAt)
+                        • <span class="font-mono text-slate-300">ซิงก์ล่าสุด {{ $lastSyncedAt->format('d/m/Y H:i:s') }} น.</span>
+                    @endif
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2">

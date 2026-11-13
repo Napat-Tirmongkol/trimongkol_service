@@ -726,6 +726,9 @@ class HealthWebhookController extends Controller
                     $updateData['raw_payload'] = json_encode($item, JSON_UNESCAPED_UNICODE);
 
                     $existing->update($updateData);
+                    if (! $existing->wasChanged()) {
+                        $existing->touch();
+                    }
                 } else {
                     HealthMetric::create([
                         'user_id'             => $userId,

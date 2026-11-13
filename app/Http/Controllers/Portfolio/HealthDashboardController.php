@@ -180,6 +180,17 @@ class HealthDashboardController extends Controller
             'shift'    => ['score' => $shiftScore, 'max' => 10, 'label' => 'กะงาน'],
         ];
 
+        $lastSyncedAt = $metrics->isNotEmpty()
+            ? $metrics->pluck('updated_at')
+                ->filter()
+                ->map(fn ($ts) => $ts instanceof Carbon
+                    ? $ts->copy()->timezone('Asia/Bangkok')
+                    : Carbon::parse((string) $ts)->timezone('Asia/Bangkok'))
+                ->sortByDesc(fn (Carbon $ts) => $ts->getTimestamp())
+                ->first()
+            : null;
+        $lastSyncedAtRelative = $lastSyncedAt?->copy()->locale('th')->diffForHumans();
+
         return view('portfolio.health', compact(
             'latest',
             'recordsDesc',
@@ -206,7 +217,9 @@ class HealthDashboardController extends Controller
             'tomorrowShift',
             'shiftFatigueAlert',
             'shiftAlertSnapshot',
-            'activeAlertChannels'
+            'activeAlertChannels',
+            'lastSyncedAt',
+            'lastSyncedAtRelative'
         ));
     }
 }
