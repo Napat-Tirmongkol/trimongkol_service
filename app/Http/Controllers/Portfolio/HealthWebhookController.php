@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Portfolio;
 use App\Http\Controllers\Controller;
 use App\Models\Portfolio\HealthMetric;
 use App\Models\User;
+use App\Services\Portfolio\SocShiftHealthAdvisor;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -368,6 +369,7 @@ class HealthWebhookController extends Controller
 
         $processedCount = 0;
         $latestRecordDate = null;
+        $sleepSynced = false;
 
         foreach ($records as $item) {
             if (!is_array($item)) {
@@ -450,6 +452,9 @@ class HealthWebhookController extends Controller
                     ]);
                 }
 
+                if ($sleepMinutes !== null && $sleepMinutes > 0) {
+                    $sleepSynced = true;
+                }
                 $processedCount++;
                 $latestRecordDate = $targetDate;
             } catch (\Throwable $e) {
@@ -457,11 +462,16 @@ class HealthWebhookController extends Controller
             }
         }
 
+        $shiftRestAlert = $processedCount > 0
+            ? SocShiftHealthAdvisor::handleWebhookSync($userId, $sleepSynced)
+            : null;
+
         return response()->json([
             'success'          => true,
             'message'          => 'Health metrics synced successfully',
             'records_synced'   => $processedCount,
             'latest_date'      => $latestRecordDate,
+            'shift_rest_alert' => $shiftRestAlert,
             'timestamp'        => Carbon::now()->toIso8601String(),
         ]);
     }

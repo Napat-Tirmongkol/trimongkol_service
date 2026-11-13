@@ -65,6 +65,21 @@
                 </div>
             </div>
 
+            {{-- Watch 7 <-> SOC Night-Shift Fatigue Alert (surfaces only on active warning/danger) --}}
+            @if (!empty($shiftRestAlert))
+                <a href="{{ route('portfolio.health.index') }}"
+                   class="flex items-start sm:items-center justify-between gap-3 rounded-2xl border {{ ($shiftRestAlert['level'] ?? '') === 'danger' ? 'border-rose-500/40 bg-rose-500/10 text-rose-100' : 'border-amber-500/40 bg-amber-500/10 text-amber-100' }} px-4 py-3 text-xs sm:text-sm transition hover:bg-slate-900/90">
+                    <div class="flex items-start sm:items-center gap-3">
+                        <span class="text-xl shrink-0">{{ ($shiftRestAlert['level'] ?? '') === 'danger' ? '🚨' : '⚠️' }}</span>
+                        <div>
+                            <div class="font-bold text-white">{{ $shiftRestAlert['title'] }}</div>
+                            <div class="text-xs opacity-90 mt-0.5">{{ $shiftRestAlert['message'] }}</div>
+                        </div>
+                    </div>
+                    <span class="shrink-0 font-bold text-xs text-white/90">ดูเรดาร์กะงาน &rarr;</span>
+                </a>
+            @endif
+
             {{-- ── 2. Top 5 Pillars Executive Scoreboard ───────────────────────────── --}}
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
 

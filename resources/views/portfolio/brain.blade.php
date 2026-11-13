@@ -101,6 +101,133 @@
         </button>
     </form>
 
+    {{-- ⚡ CSOC KQL Quick Finder & One-Click Copy (Phase 2) --}}
+    @if (!empty($kqlSnippets))
+        <section x-data="kqlQuickVault(@js($kqlSnippets), @js($kqlTables), @js($activeTag === 'kql' || $activeTag === 'soc' || $searchQuery !== '' || count($kqlSnippets) > 0))"
+                 @keydown.window="if ($event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !modalOpen) { $event.preventDefault(); expanded = true; $nextTick(() => $refs.kqlInput?.focus()); }"
+                 class="rounded-2xl border border-amber-500/30 bg-[#141720] p-4 sm:p-5 space-y-3.5 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-sm">⚡</span>
+                    <div>
+                        <h2 class="text-sm sm:text-base font-bold text-slate-100">
+                            CSOC KQL Quick Finder
+                        </h2>
+                        <p class="text-[11px] text-slate-400">
+                            ค้นหา Kusto Query ด่วนจากโน้ตทั้งหมด แล้วคลิกเดียวก๊อปลง Microsoft Sentinel / Defender
+                        </p>
+                    </div>
+                    <span class="rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                        <span x-text="filtered.length"></span> / {{ count($kqlSnippets) }} queries
+                    </span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button type="button"
+                            @click="expanded = !expanded"
+                            class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-60 transition">
+                        <span x-text="expanded ? 'ย่อ KQL Vault' : 'เปิด KQL Vault'"></span>
+                    </button>
+                </div>
+            </div>
+
+            {{-- Instant Search + Table Filter Chips --}}
+            <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <div class="relative flex-1">
+                    <input x-ref="kqlInput"
+                           type="text"
+                           x-model.trim="q"
+                           @focus="expanded = true"
+                           placeholder="พิมพ์ค้นหา KQL / Table / คำสำคัญ (กด / เพื่อโฟกัส, เช่น IdentityLogonEvents, spray, powershell)..."
+                           class="w-full rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-8 py-2 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500">
+                    <svg class="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                    </svg>
+                    <button type="button"
+                            x-show="q !== ''"
+                            @click="q = ''"
+                            class="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-slate-200"
+                            title="ล้างคำค้น">✕</button>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button"
+                            @click="selectedTable = ''; expanded = true"
+                            :class="selectedTable === '' ? 'bg-amber-500 text-slate-950 font-bold border-amber-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'"
+                            class="rounded-lg border px-2.5 py-1 text-[11px] transition disabled:opacity-60">
+                        ทุก Table
+                    </button>
+                    <template x-for="tbl in tables" :key="tbl">
+                        <button type="button"
+                                @click="selectedTable = (selectedTable === tbl ? '' : tbl); expanded = true"
+                                :class="selectedTable === tbl ? 'bg-amber-500 text-slate-950 font-bold border-amber-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'"
+                                class="rounded-lg border px-2.5 py-1 text-[11px] font-mono transition disabled:opacity-60"
+                                x-text="tbl"></button>
+                    </template>
+                </div>
+            </div>
+
+            {{-- Dynamic Placeholder Quick-Fill (auto-appears when visible queries have <user_email>, <target_ip>, etc.) --}}
+            <div x-show="expanded && visiblePlaceholders.length > 0"
+                 x-cloak
+                 class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+                <span class="text-[11px] font-semibold text-slate-400">แทนค่าตัวแปรก่อนก๊อป (ไม่บังคับ):</span>
+                <template x-for="ph in visiblePlaceholders" :key="ph">
+                    <div class="flex items-center gap-1">
+                        <span class="text-[11px] font-mono text-amber-300" x-text="ph"></span>
+                        <input type="text"
+                               x-model="vars[ph]"
+                               :placeholder="'ใส่ค่า ' + ph.replace(/[<>]/g, '')"
+                               class="w-36 sm:w-44 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-mono text-slate-100 placeholder-slate-600 focus:border-amber-500 focus:ring-amber-500">
+                    </div>
+                </template>
+                <button type="button"
+                        x-show="hasFilledVars()"
+                        @click="clearVars()"
+                        class="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700">
+                    รีเซ็ตตัวแปร
+                </button>
+            </div>
+
+            {{-- KQL Snippet Cards --}}
+            <div x-show="expanded" x-cloak class="max-h-[30rem] overflow-y-auto pr-1">
+                <div x-show="filtered.length === 0" class="rounded-xl border border-slate-800 bg-slate-900/60 py-6 text-center text-xs text-slate-400">
+                    ไม่พบ KQL Query ที่ตรงกับคำค้นหา "<span class="font-mono text-slate-200" x-text="q"></span>"
+                </div>
+
+                <div x-show="filtered.length > 0" class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                    <template x-for="item in filtered" :key="item.id">
+                        <div class="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 hover:border-amber-500/40 transition">
+                            <div>
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-xs sm:text-sm font-bold text-slate-100 leading-snug" x-text="item.title"></div>
+                                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                            <template x-for="tbl in item.tables" :key="item.id + '-' + tbl">
+                                                <span class="rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-mono text-sky-300" x-text="tbl"></span>
+                                            </template>
+                                            <span class="text-[10px] text-slate-400 truncate max-w-[14rem]" x-text="'จาก: ' + item.note_title"></span>
+                                        </div>
+                                    </div>
+
+                                    <button type="button"
+                                            @click="copySnippet(item)"
+                                            :class="copiedId === item.id ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300' : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'"
+                                            class="shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-60">
+                                        <span x-text="copiedId === item.id ? '✓ คัดลอกแล้ว' : '📋 ก๊อป KQL'"></span>
+                                    </button>
+                                </div>
+
+                                <pre class="mt-2.5 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px] font-mono text-slate-200 leading-relaxed whitespace-pre select-all"
+                                     x-text="resolveQuery(item.query)"></pre>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </section>
+    @endif
+
     {{-- PARA Scoreboard Summary Cards --}}
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3">
         {{-- Inbox --}}
@@ -237,6 +364,13 @@
                                         <path stroke-linecap="round" stroke-linejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" />
                                     </svg>
                                 </button>
+                                <button type="button"
+                                        @click="window.copyPortfolioText(@js($note->content ?: $note->title), 'note-' + {{ $note->id }}, 'คัดลอกเนื้อหาโน้ตแล้ว')"
+                                        class="rounded-lg p-1 text-slate-400 hover:text-amber-300 transition" title="คัดลอกเนื้อหาโน้ต">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 0 1 1.927-.184" />
+                                    </svg>
+                                </button>
                                 <button type="button" @click="openEditModal({{ json_encode($note) }})"
                                         class="rounded-lg p-1 text-slate-400 hover:text-slate-200 transition" title="แก้ไข">
                                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -263,9 +397,33 @@
 
                         {{-- Content --}}
                         @if ($note->content)
-                            <div class="mt-2 text-xs sm:text-sm text-slate-300/90 whitespace-pre-line leading-relaxed">
-                                {{ $note->content }}
-                            </div>
+                            @php $noteKqlBlocks = $kqlByNote[$note->id] ?? []; @endphp
+                            @if (!empty($noteKqlBlocks))
+                                <div class="mt-2.5 space-y-2.5">
+                                    @foreach ($noteKqlBlocks as $kBlock)
+                                        <div class="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5" x-data="{ blockCopied: false }">
+                                            <div class="flex items-center justify-between gap-2 mb-1.5">
+                                                <span class="text-[11px] font-bold text-amber-300 truncate">{{ $kBlock['title'] }}</span>
+                                                <button type="button"
+                                                        @click="window.copyPortfolioText(@js($kBlock['query']), @js($kBlock['id']), 'คัดลอก KQL แล้ว'); blockCopied = true; setTimeout(() => blockCopied = false, 1600)"
+                                                        :class="blockCopied ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-500/50 hover:text-amber-300'"
+                                                        class="shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-60">
+                                                    <span x-text="blockCopied ? '✓ คัดลอกแล้ว' : '📋 Copy'"></span>
+                                                </button>
+                                            </div>
+                                            <pre class="overflow-x-auto text-[11px] font-mono text-slate-300 leading-relaxed whitespace-pre select-all">{{ $kBlock['query'] }}</pre>
+                                        </div>
+                                    @endforeach
+                                    <details class="text-[11px] text-slate-400">
+                                        <summary class="cursor-pointer hover:text-slate-200 select-none">ดูข้อความโน้ตต้นฉบับทั้งหมด</summary>
+                                        <div class="mt-1.5 text-xs text-slate-300/90 whitespace-pre-line leading-relaxed">{{ $note->content }}</div>
+                                    </details>
+                                </div>
+                            @else
+                                <div class="mt-2 text-xs sm:text-sm text-slate-300/90 whitespace-pre-line leading-relaxed">
+                                    {{ $note->content }}
+                                </div>
+                            @endif
                         @endif
 
                         {{-- URL link if present --}}
@@ -428,7 +586,102 @@
 
 </div>
 
+<div x-data="{ toastText: '', showToast: false, timer: null }"
+     @kql-copied.window="toastText = $event.detail?.label || 'คัดลอกเรียบร้อย'; showToast = true; clearTimeout(timer); timer = setTimeout(() => showToast = false, 2000)"
+     x-show="showToast"
+     x-cloak
+     class="fixed bottom-5 right-5 z-50 rounded-xl border border-emerald-500/50 bg-slate-950 px-4 py-2.5 text-xs font-bold text-emerald-300 shadow-lg">
+    <span x-text="'✓ ' + toastText"></span>
+</div>
+
 <script>
+window.copyPortfolioText = function (text, key, label) {
+    const finish = () => {
+        window.dispatchEvent(new CustomEvent('kql-copied', { detail: { key, label: label || 'คัดลอกลงคลิปบอร์ดแล้ว' } }));
+    };
+
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(finish).catch(() => fallbackCopy(text, finish));
+        return;
+    }
+
+    fallbackCopy(text, finish);
+
+    function fallbackCopy(val, cb) {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(ta);
+        cb();
+    }
+};
+
+function kqlQuickVault(snippets, tables, defaultExpanded) {
+    return {
+        snippets: snippets || [],
+        tables: tables || [],
+        q: '',
+        selectedTable: '',
+        expanded: Boolean(defaultExpanded),
+        vars: {},
+        copiedId: null,
+        copyTimer: null,
+
+        get filtered() {
+            const term = (this.q || '').toLowerCase();
+            return this.snippets.filter((item) => {
+                if (this.selectedTable && !(item.tables || []).includes(this.selectedTable)) {
+                    return false;
+                }
+                if (!term) {
+                    return true;
+                }
+                return (item.search_text || '').includes(term);
+            });
+        },
+
+        get visiblePlaceholders() {
+            const set = new Set();
+            this.filtered.forEach((item) => {
+                (item.placeholders || []).forEach((ph) => set.add(ph));
+            });
+            return Array.from(set);
+        },
+
+        hasFilledVars() {
+            return Object.values(this.vars).some((v) => String(v || '').trim() !== '');
+        },
+
+        clearVars() {
+            this.vars = {};
+        },
+
+        resolveQuery(rawQuery) {
+            let out = String(rawQuery || '');
+            for (const [ph, val] of Object.entries(this.vars)) {
+                const clean = String(val || '').trim();
+                if (clean !== '') {
+                    out = out.split(ph).join(clean);
+                }
+            }
+            return out;
+        },
+
+        copySnippet(item) {
+            const finalQuery = this.resolveQuery(item.query);
+            window.copyPortfolioText(finalQuery, item.id, `คัดลอก "${item.title}" ลงคลิปบอร์ดแล้ว`);
+            this.copiedId = item.id;
+            clearTimeout(this.copyTimer);
+            this.copyTimer = setTimeout(() => { this.copiedId = null; }, 1800);
+        }
+    };
+}
+
 function secondBrain() {
     return {
         modalOpen: false,

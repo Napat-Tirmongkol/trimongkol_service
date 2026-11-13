@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Portfolio;
 use App\Http\Controllers\Controller;
 use App\Models\Portfolio\HealthMetric;
 use App\Models\User;
+use App\Services\Portfolio\SocShiftHealthAdvisor;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -141,36 +142,12 @@ class HealthDashboardController extends Controller
         $calPts = (int) min(8, round(($latestCal / 300) * 8));
         $activityScore = $stepPts + $calPts;
 
-        // 4. Shift Load & Circadian Alignment (10 pts)
-        $shiftScore = 8;
-        if ($todayShift) {
-            $shiftType = $todayShift['type'] ?? 'event';
-
-            if ($shiftType === 'night') {
-                if ($recentSleep < 360) {
-                    $shiftFatigueAlert = [
-                        'level' => 'warning',
-                        'title' => '⚠️ Night Shift Fatigue Risk',
-                        'message' => 'คืนนี้มีคิวเวรดึก (23:00–07:00) แต่นอนพักต่ำกว่า 6 ชม. แนะนำงีบ Power Nap 20–30 นาทีก่อนเข้ากะ เพื่อรักษาความเฉียบคมในการวิเคราะห์ Incident Alert!',
-                    ];
-                    $shiftScore = 2;
-                } else {
-                    $shiftFatigueAlert = [
-                        'level' => 'success',
-                        'title' => '⚡ Night Shift Ready',
-                        'message' => 'คืนนี้มีเวรดึก ระดับการพักผ่อนดีเยี่ยม ร่างกายพร้อมสำหรับการเฝ้าระวังภัยคุกคามแบบ Real-Time ตลอดทั้งคืน',
-                    ];
-                    $shiftScore = 8;
-                }
-            } elseif ($shiftType === 'off') {
-                $shiftFatigueAlert = [
-                    'level' => 'info',
-                    'title' => '🏖️ Recovery & Rest Day',
-                    'message' => 'วันนี้เป็นวันพักผ่อน ฟื้นฟูสมดุลของร่างกาย (Circadian Rhythm) และชาร์จพลังงานให้เต็มหลอด!',
-                ];
-                $shiftScore = 10;
-            }
-        }
+        // 4. Shift Load & Circadian Alignment (10 pts) via Watch 7 <-> SOC Calendar advisor
+        $shiftEval = SocShiftHealthAdvisor::evaluateForUser($userId, $calendarSummary);
+        $shiftScore = (int) ($shiftEval['shift_score'] ?? 8);
+        $shiftFatigueAlert = $shiftEval['alert'] ?? null;
+        $shiftAlertSnapshot = SocShiftHealthAdvisor::getLatestSnapshot();
+        $activeAlertChannels = SocShiftHealthAdvisor::activeChannelNames();
 
         $readinessScore = (int) max(25, min(99, $sleepScore + $recoveryScore + $activityScore + $shiftScore));
 
@@ -227,7 +204,9 @@ class HealthDashboardController extends Controller
             'calendarSummary',
             'todayShift',
             'tomorrowShift',
-            'shiftFatigueAlert'
+            'shiftFatigueAlert',
+            'shiftAlertSnapshot',
+            'activeAlertChannels'
         ));
     }
 }

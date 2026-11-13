@@ -146,18 +146,23 @@ class DashboardController extends Controller
             ],
         ];
 
-        // 7. Bio-Hacker & Health Telemetry (Galaxy Watch 7 / Health Connect)
+        // 7. Bio-Hacker & Health Telemetry (Galaxy Watch 7 / Health Connect + SOC Shift Alert)
         $health = null;
+        $shiftRestAlert = null;
         try {
             if (\Illuminate\Support\Facades\Schema::hasTable('portfolio_health_metrics')) {
                 $health = \App\Models\Portfolio\HealthMetric::query()->where('user_id', $userId)->orderByDesc('date')->first();
+                $eval = \App\Services\Portfolio\SocShiftHealthAdvisor::evaluateForUser($userId);
+                if (in_array($eval['alert']['level'] ?? '', ['warning', 'danger'], true)) {
+                    $shiftRestAlert = $eval['alert'];
+                }
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Health telemetry warning: ' . $e->getMessage());
         }
 
         return view('portfolio.dashboard', array_merge($fin, compact(
-            'lifeGoals', 'brain', 'couple', 'fuelCostThisMonth', 'persona', 'aiAgents', 'health'
+            'lifeGoals', 'brain', 'couple', 'fuelCostThisMonth', 'persona', 'aiAgents', 'health', 'shiftRestAlert'
         )));
     }
 

@@ -212,6 +212,15 @@
                                 READY TO SYNC
                             </span>
                         @endif
+                        @if (!empty($activeAlertChannels))
+                            <span class="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300 border border-sky-500/30 font-mono">
+                                🔔 AUTO-ALERT: {{ implode(' + ', $activeAlertChannels) }}
+                            </span>
+                        @else
+                            <span class="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 border border-slate-700 font-mono">
+                                📡 WEBHOOK ALERT READY
+                            </span>
+                        @endif
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         ดึงตารางเวรจาก Google Calendar API เทียบกับอัตราการพักผ่อนจาก Galaxy Watch 7 คำนวณความพร้อมก่อนเข้ากะ
@@ -244,15 +253,49 @@
             </div>
         </div>
 
-        {{-- Shift Fatigue / Readiness Alert (If Triggered) --}}
+        {{-- Shift Fatigue / Readiness Alert (Watch 7 <-> SOC Night-Shift Advisor) --}}
         @if ($shiftFatigueAlert)
-            <div class="rounded-2xl p-4 border flex items-start gap-3.5 {{ $shiftFatigueAlert['level'] === 'warning' ? 'border-amber-500/30 bg-amber-500/10 text-amber-200' : ($shiftFatigueAlert['level'] === 'success' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200') }}">
+            @php
+                $alertLevel = $shiftFatigueAlert['level'] ?? 'info';
+                $alertStyleMap = [
+                    'danger'  => ['border-rose-500/40 bg-rose-500/15 text-rose-100', '🚨'],
+                    'warning' => ['border-amber-500/40 bg-amber-500/10 text-amber-100', '⚠️'],
+                    'success' => ['border-emerald-500/40 bg-emerald-500/10 text-emerald-100', '⚡'],
+                    'info'    => ['border-cyan-500/40 bg-cyan-500/10 text-cyan-100', '🏖️'],
+                ];
+                [$alertClasses, $alertIcon] = $alertStyleMap[$alertLevel] ?? $alertStyleMap['info'];
+            @endphp
+            <div class="rounded-2xl p-4 border flex items-start gap-3.5 {{ $alertClasses }}">
                 <div class="text-2xl shrink-0">
-                    {{ $shiftFatigueAlert['level'] === 'warning' ? '⚠️' : ($shiftFatigueAlert['level'] === 'success' ? '⚡' : '🏖️') }}
+                    {{ $alertIcon }}
                 </div>
-                <div class="text-xs sm:text-sm">
-                    <div class="font-bold text-white">{{ $shiftFatigueAlert['title'] }}</div>
-                    <div class="mt-0.5 opacity-90 leading-relaxed">{{ $shiftFatigueAlert['message'] }}</div>
+                <div class="text-xs sm:text-sm space-y-1.5 flex-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-bold text-white">{{ $shiftFatigueAlert['title'] }}</div>
+                        <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                            @if (!empty($shiftFatigueAlert['sleep_hours']))
+                                <span class="rounded border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-slate-200">
+                                    💤 นอนล่าสุด {{ $shiftFatigueAlert['sleep_hours'] }} ชม.
+                                </span>
+                            @endif
+                            @if (isset($shiftFatigueAlert['hours_to_shift']) && $shiftFatigueAlert['hours_to_shift'] !== null)
+                                <span class="rounded border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-indigo-200">
+                                    ⏱️ กะดึกในอีก ~{{ $shiftFatigueAlert['hours_to_shift'] }} ชม.
+                                </span>
+                            @endif
+                        </div>
+                    </div>
+                    <div class="opacity-95 leading-relaxed">{{ $shiftFatigueAlert['message'] }}</div>
+                    @if (!empty($shiftAlertSnapshot['evaluated_at']))
+                        <div class="pt-1 text-[11px] font-mono text-slate-300/80 flex flex-wrap items-center gap-3">
+                            <span>⌚ Watch Webhook ล่าสุด: {{ \Carbon\Carbon::parse($shiftAlertSnapshot['evaluated_at'])->timezone('Asia/Bangkok')->format('d/m H:i') }} น.</span>
+                            @if (!empty($shiftAlertSnapshot['dispatched']))
+                                <span class="text-emerald-300 font-bold">✓ แจ้งเตือน {{ implode(' / ', $shiftAlertSnapshot['channels'] ?? []) }} แล้ว</span>
+                            @elseif (($shiftAlertSnapshot['dispatch_status'] ?? '') === 'throttled_already_alerted')
+                                <span class="text-slate-300">✓ ส่งแจ้งเตือนรอบกะนี้ไปแล้ว</span>
+                            @endif
+                        </div>
+                    @endif
                 </div>
             </div>
         @endif

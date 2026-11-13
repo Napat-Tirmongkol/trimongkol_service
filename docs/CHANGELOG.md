@@ -1,6 +1,18 @@
 # Changelog
 
-ฟีเจอร์ทั้งหมดที่เพิ่มในสาขา `expense_tracking_system` เรียงตามลำดับเวลา (ใหม่สุดอยู่บน)
+ฟีเจอร์ทั้งหมดที่เพิ่มในสาขา `expense_tracking_system` และ `main` เรียงตามลำดับเวลา (ใหม่สุดอยู่บน)
+
+---
+
+## 🛡️ SOC Intelligence Hub (Phase 2–3): KQL Quick Finder & Watch 7 Night-Shift Rest Radar
+
+- **Phase 2 — ค้นหา KQL ด่วน + One-Click Copy บน `/portfolio/brain`**:
+  - `App\Services\Portfolio\KqlSnippetExtractor`: ดึง KQL queries จากโน้ตใน Second Brain อัตโนมัติ (รองรับทั้งรูปแบบ `// Title` + pipeline อย่าง Master KQL `#10`, บล็อก Markdown ```` ```kql ````, และการระบุชื่อ Table / `<placeholder>`) โดยไม่ต้องแก้โครงสร้างฐานข้อมูล
+  - หน้า `/portfolio/brain` (`SecondBrainController`, `resources/views/portfolio/brain.blade.php`): เพิ่มแผง **⚡ CSOC KQL Quick Finder** (ค้นหาทันทีฝั่ง client, กด `/` เพื่อโฟกัส, กรองตาม Table เช่น `IdentityLogonEvents`, `DeviceProcessEvents`, ช่องแทนค่าตัวแปร `<user_email>` / `<target_ip>` อัตโนมัติก่อนก๊อป, และปุ่ม One-Click Copy + Toast feedback ทั้งใน Vault และในการ์ดโน้ต)
+- **Phase 3 — เชื่อม Galaxy Watch 7 Webhook เข้ากับตารางเข้ากะ SOC (`/portfolio/health`, `/portfolio/health/webhook`, `/portfolio`)**:
+  - `App\Services\Portfolio\SocShiftHealthAdvisor`: วิเคราะห์ชั่วโมงนอนล่าสุด (< 48 ชม.) + หนี้การนอนเฉลี่ย 3 วัน + ช่วง Resting HR เทียบกับทั้งกะดึกคืนนี้ **และ** กะดึกพรุ่งนี้ (lookahead ถึงสิ้นวันพรุ่งนี้ รองรับซิงก์ตอนเช้าก่อนขึ้นกะคืนถัดไป)
+  - `HealthWebhookController::handle()`: ประเมินและคืนผล `shift_rest_alert` ใน JSON response ทันทีเมื่อ Watch 7 ซิงก์ข้อมูล พร้อมบันทึกล่าสุดลง `storage/app/soc_shift_health_alert.json` และส่งแจ้งเตือนแบบ throttled (กันสแปม 8 ชม./กะ/ระดับ) ผ่าน `Notifier::send()` ไปยัง LINE / Discord หากตั้งค่าไว้ใน `/admin → Notifications`
+  - `HealthDashboardController` / `health.blade.php` / `DashboardController` / `dashboard.blade.php`: แสดงระดับความเสี่ยง (`🚨 Critical` / `⚠️ Warning` / `⚡ Ready` / `🏖️ Rest Day`), นับถอยหลังเข้ากะดึก, สถานะช่องทาง Auto-Alert และแบนเนอร์เตือนบน Dashboard หลักเมื่อพบความเสี่ยงขาดนอนก่อนขึ้นเวรดึก
 
 ---
 

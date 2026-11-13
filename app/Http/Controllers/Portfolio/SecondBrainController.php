@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Portfolio;
 use App\Http\Controllers\Controller;
 use App\Models\Portfolio\BrainNote;
 use App\Models\User;
+use App\Services\Portfolio\KqlSnippetExtractor;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -478,6 +479,20 @@ class SecondBrainController extends Controller
             ->orderByDesc('updated_at')
             ->get();
 
+        // Keep KQL quick-finder stocked with all active user notes even when category/type filter is active
+        $kqlSourceNotes = ($activeType === 'all' && $activeCategory === 'all' && ! $activeTag && $searchQuery === '')
+            ? $allNotes
+            : BrainNote::forUser($userId)
+                ->where('is_archived', false)
+                ->orderByDesc('is_pinned')
+                ->orderBy('sort_order')
+                ->get(['id', 'title', 'content', 'type', 'tags']);
+
+        $kqlVault = KqlSnippetExtractor::extractAll($kqlSourceNotes);
+        $kqlSnippets = $kqlVault['snippets'];
+        $kqlByNote = $kqlVault['by_note'];
+        $kqlTables = $kqlVault['tables'];
+
         // Stats calculation
         $baseQuery = BrainNote::forUser($userId);
         $totalNotes = (clone $baseQuery)->count();
@@ -514,7 +529,10 @@ class SecondBrainController extends Controller
             'activeType',
             'activeCategory',
             'activeTag',
-            'searchQuery'
+            'searchQuery',
+            'kqlSnippets',
+            'kqlByNote',
+            'kqlTables'
         ));
     }
 
