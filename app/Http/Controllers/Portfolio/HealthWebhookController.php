@@ -87,6 +87,18 @@ class HealthWebhookController extends Controller
         return is_numeric($value) ? (float) $value : null;
     }
 
+    private function parseTimestampOrNull(mixed $rawTimestamp): ?int
+    {
+        if (!is_string($rawTimestamp) || trim($rawTimestamp) === '') {
+            return null;
+        }
+        try {
+            return Carbon::parse($rawTimestamp)->getTimestamp();
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     private function resolveRecordDate(?string $rawTimestamp, string $timezone): string
     {
         try {
@@ -248,31 +260,7 @@ class HealthWebhookController extends Controller
             $days[$date]['_rhr_count']++;
         }
 
-        foreach ((array) ($payload['sleep'] ?? []) as $session) {
-            if (!is_array($session)) {
-                continue;
-            }
-            $durationSec = $this->toIntOrNull($session['duration_seconds'] ?? null) ?? 0;
-            $date = $this->resolveRecordDate($session['session_end_time'] ?? $session['end_time'] ?? $session['start_time'] ?? null, $timezone);
-            $initDay($days, $date);
-            $days[$date]['_sleep_sec'] += $durationSec;
-
-            foreach ((array) ($session['stages'] ?? []) as $stage) {
-                if (!is_array($stage)) {
-                    continue;
-                }
-                $stageSec = $this->toIntOrNull($stage['duration_seconds'] ?? null) ?? 0;
-                $code = (string) ($stage['stage'] ?? '');
-                // Android Health Connect SleepSessionRecord constants: 4=LIGHT, 5=DEEP, 6=REM
-                if ($code === '4') {
-                    $days[$date]['_light_sec'] += $stageSec;
-                } elseif ($code === '5') {
-                    $days[$date]['_deep_sec'] += $stageSec;
-                } elseif ($code === '6') {
-                    $days[$date]['_rem_sec'] += $stageSec;
-                }
-            }
-        }
+        $this->accumulateSleepSessions((array) ($payload['sleep'] ?? []), $timezone, $days, $initDay);
 
         foreach ((array) ($payload['oxygen_saturation'] ?? []) as $entry) {
             if (!is_array($entry)) {
@@ -332,6 +320,314 @@ class HealthWebhookController extends Controller
         }
 
         return $normalized;
+    }
+
+    /**
+     * Deduplicate and aggregate sleep sessions across non-overlapping intervals so
+     * consolidated records (e.g. full-night Samsung Health entries) and split sub-segments
+     * covering the same window are never double-counted.
+     *
+     * @param array<int, mixed> $sleepSessions
+     * @param array<string, array<string, mixed>> $days
+     */
+    private function accumulateSleepSessions(array $sleepSessions, string $timezone, array &$days, callable $initDay): void
+    {
+        $prepared = [];
+        foreach (array_values($sleepSessions) as $index => $session) {
+            if (!is_array($session)) {
+                continue;
+            }
+            $item = $this->prepareSleepSession($session, $index);
+            if ($item !== null) {
+                $prepared[] = $item;
+            }
+        }
+
+        if (empty($prepared)) {
+            return;
+        }
+
+        usort($prepared, static function (array $a, array $b): int {
+            return ($b['has_bounds'] <=> $a['has_bounds'])
+                ?: ($b['span_sec'] <=> $a['span_sec'])
+                ?: ($b['duration_sec'] <=> $a['duration_sec'])
+                ?: (($b['stage_sec_total'] > 0 ? 1 : 0) <=> ($a['stage_sec_total'] > 0 ? 1 : 0))
+                ?: ($b['modified_ts'] <=> $a['modified_ts'])
+                ?: ($b['stage_count'] <=> $a['stage_count'])
+                ?: ($a['index'] <=> $b['index']);
+        });
+
+        $seenIds = [];
+        $coveredIntervals = [];
+
+        foreach ($prepared as $item) {
+            if ($item['meta_id'] !== null) {
+                if (isset($seenIds[$item['meta_id']])) {
+                    continue;
+                }
+                $seenIds[$item['meta_id']] = true;
+            }
+
+            if (!$item['has_bounds']) {
+                $date = $this->resolveRecordDate($item['date_anchor'], $timezone);
+                $initDay($days, $date);
+                $days[$date]['_sleep_sec'] += $item['duration_sec'];
+                $this->accumulateSleepStages($item['stages'], $days[$date], null, $item['duration_sec'], $item['duration_sec']);
+                continue;
+            }
+
+            $uncovered = $this->subtractCoveredIntervals($item['start_ts'], $item['end_ts'], $coveredIntervals);
+            $uncoveredSpanSec = 0;
+            foreach ($uncovered as [$uStart, $uEnd]) {
+                $uncoveredSpanSec += $uEnd - $uStart;
+            }
+
+            if ($uncoveredSpanSec <= 0) {
+                continue;
+            }
+
+            $date = $this->resolveRecordDate($item['date_anchor'], $timezone);
+            $initDay($days, $date);
+
+            $effectiveSleepSec = ($uncoveredSpanSec >= $item['span_sec'])
+                ? $item['duration_sec']
+                : (int) round($item['duration_sec'] * ($uncoveredSpanSec / max(1, $item['span_sec'])));
+
+            $days[$date]['_sleep_sec'] += $effectiveSleepSec;
+            $this->accumulateSleepStages($item['stages'], $days[$date], $uncovered, $item['span_sec'], $uncoveredSpanSec);
+            $coveredIntervals = $this->mergeCoveredInterval($coveredIntervals, $item['start_ts'], $item['end_ts']);
+        }
+    }
+
+    /**
+     * Extract interval bounds, duration, stage summary, and priority metadata for one sleep session.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function prepareSleepSession(array $session, int $index): ?array
+    {
+        $rawEnd = is_string($session['session_end_time'] ?? null)
+            ? $session['session_end_time']
+            : (is_string($session['end_time'] ?? null) ? $session['end_time'] : null);
+        $rawStart = is_string($session['start_time'] ?? null)
+            ? $session['start_time']
+            : (is_string($session['session_start_time'] ?? null) ? $session['session_start_time'] : null);
+
+        $durationSec = max(0, $this->toIntOrNull($session['duration_seconds'] ?? null) ?? 0);
+        $startTs = $this->parseTimestampOrNull($rawStart);
+        $endTs = $this->parseTimestampOrNull($rawEnd);
+
+        $stages = array_values(array_filter((array) ($session['stages'] ?? []), 'is_array'));
+        $stageSecTotal = 0;
+        $stageMinStart = null;
+        $stageMaxEnd = null;
+        $stageMinStartRaw = null;
+        $stageMaxEndRaw = null;
+
+        foreach ($stages as $stage) {
+            $stageSecTotal += max(0, $this->toIntOrNull($stage['duration_seconds'] ?? null) ?? 0);
+            $stStart = $this->parseTimestampOrNull($stage['start_time'] ?? null);
+            $stEnd = $this->parseTimestampOrNull($stage['end_time'] ?? null);
+            if ($stStart !== null && ($stageMinStart === null || $stStart < $stageMinStart)) {
+                $stageMinStart = $stStart;
+                $stageMinStartRaw = $stage['start_time'];
+            }
+            if ($stEnd !== null && ($stageMaxEnd === null || $stEnd > $stageMaxEnd)) {
+                $stageMaxEnd = $stEnd;
+                $stageMaxEndRaw = $stage['end_time'];
+            }
+        }
+
+        if ($startTs === null && $endTs !== null && $durationSec > 0) {
+            $startTs = $endTs - $durationSec;
+        }
+        if ($endTs === null && $startTs !== null && $durationSec > 0) {
+            $endTs = $startTs + $durationSec;
+        }
+        if ($startTs === null && $stageMinStart !== null) {
+            $startTs = $stageMinStart;
+        }
+        if ($endTs === null && $stageMaxEnd !== null) {
+            $endTs = $stageMaxEnd;
+        }
+
+        $hasBounds = $startTs !== null && $endTs !== null && $endTs > $startTs;
+        if ($hasBounds && $durationSec <= 0) {
+            $durationSec = $endTs - $startTs;
+        }
+        if ($durationSec <= 0) {
+            return null;
+        }
+
+        $spanSec = $hasBounds ? ($endTs - $startTs) : $durationSec;
+        $dateAnchor = ($rawEnd !== null && $rawEnd !== '')
+            ? $rawEnd
+            : (($rawStart !== null && $rawStart !== '') ? $rawStart : ($stageMaxEndRaw ?? $stageMinStartRaw));
+
+        $meta = is_array($session['metadata'] ?? null) ? $session['metadata'] : [];
+        $metaId = is_string($meta['id'] ?? null) && $meta['id'] !== '' ? $meta['id'] : null;
+        $modifiedTs = $this->parseTimestampOrNull($meta['last_modified_time'] ?? null) ?? 0;
+
+        return [
+            'index'           => $index,
+            'has_bounds'      => $hasBounds,
+            'start_ts'        => $startTs,
+            'end_ts'          => $endTs,
+            'span_sec'        => $spanSec,
+            'duration_sec'    => $durationSec,
+            'date_anchor'     => $dateAnchor,
+            'stages'          => $stages,
+            'stage_count'     => count($stages),
+            'stage_sec_total' => $stageSecTotal,
+            'meta_id'         => $metaId,
+            'modified_ts'     => $modifiedTs,
+        ];
+    }
+
+    /**
+     * Subtract already-covered sorted disjoint [start, end) intervals from [start, end).
+     *
+     * @param array<int, array{0: int, 1: int}> $covered
+     * @return array<int, array{0: int, 1: int}>
+     */
+    private function subtractCoveredIntervals(int $start, int $end, array $covered): array
+    {
+        $uncovered = [];
+        $cursor = $start;
+
+        foreach ($covered as [$covStart, $covEnd]) {
+            if ($covEnd <= $cursor) {
+                continue;
+            }
+            if ($covStart >= $end) {
+                break;
+            }
+            if ($covStart > $cursor) {
+                $uncovered[] = [$cursor, min($end, $covStart)];
+            }
+            $cursor = max($cursor, $covEnd);
+            if ($cursor >= $end) {
+                break;
+            }
+        }
+
+        if ($cursor < $end) {
+            $uncovered[] = [$cursor, $end];
+        }
+
+        return $uncovered;
+    }
+
+    /**
+     * Insert [start, end) into a sorted list of disjoint covered intervals and coalesce overlaps.
+     *
+     * @param array<int, array{0: int, 1: int}> $covered
+     * @return array<int, array{0: int, 1: int}>
+     */
+    private function mergeCoveredInterval(array $covered, int $start, int $end): array
+    {
+        if ($start >= $end) {
+            return $covered;
+        }
+
+        $covered[] = [$start, $end];
+        usort($covered, static fn (array $a, array $b): int => ($a[0] <=> $b[0]) ?: ($a[1] <=> $b[1]));
+
+        $coalesced = [];
+        foreach ($covered as [$s, $e]) {
+            $lastIdx = array_key_last($coalesced);
+            if ($lastIdx === null || $s > $coalesced[$lastIdx][1]) {
+                $coalesced[] = [$s, $e];
+            } else {
+                $coalesced[$lastIdx][1] = max($coalesced[$lastIdx][1], $e);
+            }
+        }
+
+        return $coalesced;
+    }
+
+    /**
+     * Compute total overlap in seconds between [start, end) and a sorted list of intervals.
+     *
+     * @param array<int, array{0: int, 1: int}> $intervals
+     */
+    private function calculateIntersectionSeconds(int $start, int $end, array $intervals): int
+    {
+        if ($end <= $start) {
+            return 0;
+        }
+
+        $total = 0;
+        foreach ($intervals as [$iStart, $iEnd]) {
+            if ($iEnd <= $start) {
+                continue;
+            }
+            if ($iStart >= $end) {
+                break;
+            }
+            $total += min($end, $iEnd) - max($start, $iStart);
+        }
+
+        return $total;
+    }
+
+    /**
+     * Attribute sleep stages (Light=4, Deep=5, REM=6), clipped or scaled to uncovered session time.
+     *
+     * @param array<int, array<string, mixed>> $stages
+     * @param array<string, mixed> $day
+     * @param array<int, array{0: int, 1: int}>|null $uncoveredIntervals
+     */
+    private function accumulateSleepStages(
+        array $stages,
+        array &$day,
+        ?array $uncoveredIntervals,
+        int $sessionSpanSec,
+        int $uncoveredSpanSec
+    ): void {
+        // Android Health Connect SleepSessionRecord constants: 4=LIGHT, 5=DEEP, 6=REM
+        $stageFieldMap = [
+            '4' => '_light_sec',
+            '5' => '_deep_sec',
+            '6' => '_rem_sec',
+        ];
+        $isFullCoverage = $uncoveredIntervals === null || $uncoveredSpanSec >= $sessionSpanSec;
+        $fallbackRatio = $sessionSpanSec > 0 ? ($uncoveredSpanSec / $sessionSpanSec) : 0.0;
+
+        foreach ($stages as $stage) {
+            if (!is_array($stage)) {
+                continue;
+            }
+            $code = (string) ($stage['stage'] ?? '');
+            if (!isset($stageFieldMap[$code])) {
+                continue;
+            }
+            $stageSec = max(0, $this->toIntOrNull($stage['duration_seconds'] ?? null) ?? 0);
+            if ($stageSec <= 0) {
+                continue;
+            }
+
+            if ($isFullCoverage) {
+                $day[$stageFieldMap[$code]] += $stageSec;
+                continue;
+            }
+
+            $stStart = $this->parseTimestampOrNull($stage['start_time'] ?? null);
+            $stEnd = $this->parseTimestampOrNull($stage['end_time'] ?? null);
+            if ($stStart !== null && $stEnd !== null && $stEnd > $stStart) {
+                $overlapSec = $this->calculateIntersectionSeconds($stStart, $stEnd, $uncoveredIntervals);
+                if ($overlapSec <= 0) {
+                    continue;
+                }
+                $stSpan = $stEnd - $stStart;
+                $day[$stageFieldMap[$code]] += ($overlapSec === $stSpan)
+                    ? $stageSec
+                    : (int) round($stageSec * ($overlapSec / $stSpan));
+                continue;
+            }
+
+            $day[$stageFieldMap[$code]] += (int) round($stageSec * $fallbackRatio);
+        }
     }
 
     public function handle(Request $request): JsonResponse

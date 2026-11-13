@@ -543,22 +543,35 @@
 
     </div>
 
-    {{-- ── 5. Detailed 30-Day Historical Data Table ─────────────────────── --}}
-    <div class="rounded-3xl border border-slate-800 bg-[#141720] p-6 shadow-xl space-y-4">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+    {{-- ── 5. Detailed Historical Data Table (10-Day Pagination) ───────────── --}}
+    <div id="health-history-section" class="rounded-3xl border border-slate-800 bg-[#141720] p-6 shadow-xl space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
             <div>
-                <h3 class="font-bold text-white text-base flex items-center gap-2">
+                <h3 class="font-bold text-white text-base flex flex-wrap items-center gap-2">
                     <span>📋</span>
-                    <span>ตารางประวัติสุขภาพย้อนหลัง 30 วัน</span>
+                    <span>ตารางประวัติสุขภาพรายวัน</span>
+                    @if ($recordsDesc->count() > 0)
+                        <span class="rounded-lg bg-slate-800 border border-slate-700 px-2 py-0.5 text-xs font-bold text-slate-300 font-mono">
+                            ทั้งหมด {{ $recordsDesc->count() }} วัน
+                        </span>
+                    @endif
                 </h3>
                 <p class="text-xs text-slate-400 mt-0.5">
-                    บันทึกจาก Samsung Galaxy Watch 7 • เรียงจากวันล่าสุด
+                    บันทึกจาก Samsung Galaxy Watch 7 • เรียงจากวันล่าสุด (แสดงทีละ 10 วัน)
                 </p>
             </div>
-            <a href="{{ route('portfolio.command-center.index') }}"
-               class="rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 px-3 py-1.5 text-xs font-semibold transition">
-                เปิดห้องสั่งการ AI &rarr;
-            </a>
+            <div class="flex flex-wrap items-center gap-2">
+                @if ($recordsDesc->count() > 0)
+                    <span id="health-history-range"
+                          class="rounded-xl bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs font-mono text-slate-300">
+                        แสดง 1–{{ min(10, $recordsDesc->count()) }} จาก {{ $recordsDesc->count() }} วัน
+                    </span>
+                @endif
+                <a href="{{ route('portfolio.command-center.index') }}"
+                   class="rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 px-3 py-1.5 text-xs font-semibold transition">
+                    เปิดห้องสั่งการ AI &rarr;
+                </a>
+            </div>
         </div>
 
         <div class="overflow-x-auto custom-scrollbar">
@@ -577,7 +590,9 @@
                 </thead>
                 <tbody class="divide-y divide-slate-800/60 font-mono text-slate-300">
                     @forelse ($recordsDesc as $row)
-                        <tr class="hover:bg-slate-800/40 transition">
+                        <tr data-history-row
+                            data-date-label="{{ \Carbon\Carbon::parse($row->date)->translatedFormat('d M Y') }}"
+                            class="hover:bg-slate-800/40 transition {{ $loop->index >= 10 ? 'hidden' : '' }}">
                             <td class="py-3 px-4 font-bold text-white font-sans">
                                 {{ \Carbon\Carbon::parse($row->date)->translatedFormat('d M Y') }}
                                 @if (\Carbon\Carbon::parse($row->date)->isToday())
@@ -618,8 +633,131 @@
                 </tbody>
             </table>
         </div>
+
+        @if ($recordsDesc->count() > 10)
+            @php
+                $totalHistoryRows = $recordsDesc->count();
+                $totalHistoryPages = (int) ceil($totalHistoryRows / 10);
+                $firstPageNewest = \Carbon\Carbon::parse($recordsDesc->first()->date)->translatedFormat('d M Y');
+                $firstPageOldest = \Carbon\Carbon::parse($recordsDesc->values()->get(min(9, $totalHistoryRows - 1))->date)->translatedFormat('d M Y');
+            @endphp
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800 pt-4">
+                <div id="health-history-page-info" class="text-xs font-mono text-slate-400">
+                    หน้า 1 / {{ $totalHistoryPages }} • {{ $firstPageNewest }} – {{ $firstPageOldest }}
+                </div>
+                <nav id="health-history-pagination"
+                     aria-label="เปลี่ยนหน้าตารางประวัติสุขภาพ"
+                     class="flex flex-wrap items-center gap-1.5">
+                    <button type="button"
+                            id="health-prev-page"
+                            disabled
+                            class="rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
+                        &larr; 10 วันใหม่กว่า
+                    </button>
+                    <div id="health-history-page-buttons" class="flex flex-wrap items-center gap-1.5"></div>
+                    <button type="button"
+                            id="health-next-page"
+                            class="rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
+                        10 วันก่อนหน้า &rarr;
+                    </button>
+                </nav>
+            </div>
+        @endif
     </div>
 
 </div>
+
+@if ($recordsDesc->count() > 10)
+<script>
+(() => {
+    const section = document.getElementById('health-history-section');
+    const rows = Array.from(document.querySelectorAll('[data-history-row]'));
+    const rangeBadge = document.getElementById('health-history-range');
+    const pageInfo = document.getElementById('health-history-page-info');
+    const prevBtn = document.getElementById('health-prev-page');
+    const nextBtn = document.getElementById('health-next-page');
+    const pageButtonsWrap = document.getElementById('health-history-page-buttons');
+
+    if (!rows.length || !prevBtn || !nextBtn || !pageButtonsWrap) {
+        return;
+    }
+
+    const perPage = 10;
+    const totalRows = rows.length;
+    const totalPages = Math.max(1, Math.ceil(totalRows / perPage));
+    let currentPage = 1;
+
+    function buildPageItems(page, total) {
+        if (total <= 7) {
+            return Array.from({ length: total }, (_, idx) => idx + 1);
+        }
+        const items = [1];
+        const left = Math.max(2, page - 1);
+        const right = Math.min(total - 1, page + 1);
+        if (left > 2) items.push('...');
+        for (let p = left; p <= right; p++) items.push(p);
+        if (right < total - 1) items.push('...');
+        items.push(total);
+        return items;
+    }
+
+    function renderPage(nextPage, shouldScroll = false) {
+        currentPage = Math.min(totalPages, Math.max(1, nextPage));
+        const startIdx = (currentPage - 1) * perPage;
+        const endIdx = Math.min(startIdx + perPage, totalRows);
+
+        rows.forEach((row, idx) => {
+            row.classList.toggle('hidden', idx < startIdx || idx >= endIdx);
+        });
+
+        const firstLabel = rows[startIdx]?.dataset.dateLabel || '';
+        const lastLabel = rows[endIdx - 1]?.dataset.dateLabel || '';
+
+        if (rangeBadge) {
+            rangeBadge.textContent = `แสดง ${startIdx + 1}–${endIdx} จาก ${totalRows} วัน`;
+        }
+        if (pageInfo) {
+            pageInfo.textContent = `หน้า ${currentPage} / ${totalPages} • ${firstLabel} – ${lastLabel}`;
+        }
+
+        prevBtn.disabled = currentPage <= 1;
+        nextBtn.disabled = currentPage >= totalPages;
+
+        pageButtonsWrap.innerHTML = '';
+        buildPageItems(currentPage, totalPages).forEach((item) => {
+            if (item === '...') {
+                const dots = document.createElement('span');
+                dots.className = 'px-1.5 text-xs font-mono text-slate-400';
+                dots.textContent = '…';
+                pageButtonsWrap.appendChild(dots);
+                return;
+            }
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = String(item);
+            btn.dataset.page = String(item);
+            if (item === currentPage) {
+                btn.className = 'rounded-lg px-3 py-1.5 text-xs font-mono font-bold bg-sky-600 text-white border border-slate-700';
+                btn.setAttribute('aria-current', 'page');
+            } else {
+                btn.className = 'rounded-lg px-3 py-1.5 text-xs font-mono font-semibold bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 transition cursor-pointer';
+            }
+            btn.addEventListener('click', () => renderPage(item, true));
+            pageButtonsWrap.appendChild(btn);
+        });
+
+        if (shouldScroll && section && section.getBoundingClientRect().top < 0) {
+            section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+
+    prevBtn.addEventListener('click', () => renderPage(currentPage - 1, true));
+    nextBtn.addEventListener('click', () => renderPage(currentPage + 1, true));
+
+    renderPage(1, false);
+})();
+</script>
+@endif
 
 </x-portfolio-layout>

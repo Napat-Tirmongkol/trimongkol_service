@@ -227,3 +227,23 @@ FuelLog::query()->where('fuel_date', '>=', ...)->sum('cost_thb');
 
 #### 3. บทเรียนที่ได้รับ (Lessons Learned)
 - คอลัมน์วันที่ที่ใช้ `date` cast ใน Model ต้องใช้ `->whereDate(...)` เวลา lookup เพื่อไม่ให้พังเมื่อสลับระหว่าง MySQL กับ SQLite (ทั้ง local และ test suite)
+
+---
+
+### Incident #009: Double-Counted Sleep Duration (`838m` vs `419m`) from Overlapping Sleep Sessions in `HealthWebhookController.php`
+- **วันที่/เวลา:** 2026-11-13 ~23:54 (GMT+7)
+- **ประเภท:** Telemetry Aggregation Logic Bug (Overlapping Sleep Intervals)
+- **ไฟล์ที่เกิดเหตุ:** `app/Http/Controllers/Portfolio/HealthWebhookController.php` (`normalizeBucketedPayload()`)
+- **ผลกระทบ:** Samsung Health / Health Connect Gateway ส่ง sleep payload ของคืนวันที่ `2026-11-12` ถึงเช้า `2026-11-13` ออกมาทั้งก้อนรวม (`23:39–06:38`, `25,140s` = `419` นาที) และก้อนแบ่งช่วงที่ซ้อนทับเวลาเดียวกัน (`23:39–01:09` = `5,400s` กับ `01:09–06:38` = `19,740s`) แต่โค้ดเดิมวนลูปบวก `duration_seconds` และ sleep stages (`4=Light`, `5=Deep`, `6=REM`) ทับเข้าไปตรงๆ ทำให้ยอดนอนของวันที่ `2026-11-13` ถูกนับเบิ้ลเป็น `838` นาที (~13 ชม. 58 นาที) แทนที่จะเป็น `419` นาที (~6 ชม. 59 นาที)
+
+#### 1. สาเหตุ (Root Cause)
+1. ใน `HealthWebhookController::normalizeBucketedPayload()` เดิมไม่ได้แยก/ผสานช่วงเวลา (interval deduplication/subtraction) ของ `sleep` sessions และไม่ได้ตรวจสอบ `metadata.id` ซ้ำ
+2. Payload จาก Health Connect Gateway มักส่งเฉพาะ `session_end_time` และ `duration_seconds` (ไม่มี top-level `start_time` โดยตรง) พร้อมทั้งอาจส่ง record เต็มช่วงคู่กับ sub-segment ของช่วงเวลาเดียวกันใน payload เดียวกัน
+
+#### 2. การแก้ไข (Resolution)
+1. เพิ่มชุด helper จัดการ sleep intervals ใน `HealthWebhookController`: `parseTimestampOrNull()`, `accumulateSleepSessions()`, `prepareSleepSession()`, `subtractCoveredIntervals()`, `mergeCoveredInterval()`, `calculateIntersectionSeconds()`, และ `accumulateSleepStages()`
+2. จัดลำดับ session ตามช่วงเวลาที่มี bounds ยาวที่สุดก่อน (และ tie-break ด้วยการมี stages, `last_modified_time`, จำนวน stage) แล้วหักช่วงเวลาที่นับไปแล้วออกก่อนสะสม `_sleep_sec` และ sleep stages (`4`/`5`/`6`) โดยรองรับทั้งการตัด stage ตาม timestamp จริงและการสเกลตามสัดส่วนเมื่อ stage ไม่มี timestamp
+3. เพิ่ม Unit Test (`tests/Unit/Portfolio/HealthWebhookSleepTest.php`) ครอบคลุมกรณีซ้อนทับจาก Samsung Health, duplicate `metadata.id`/interval, disjoint/adjacent sessions + nap, partial overlap, และ cross-midnight sub-segment พร้อมตรวจ E2E ผ่าน SQLite `:memory:` และข้อมูลจริงจาก Galaxy Watch 7 (`passed=17, failed=0` บน PHP 8.2.30)
+
+#### 3. บทเรียนที่ได้รับ (Lessons Learned)
+- ห้ามบวกสะสม duration จาก telemetry session-based โดยตรงเหมือน bucket counters — ต้อง normalize ช่วง `[start, end)` (คำนวณ `start = session_end_time - duration_seconds` เมื่อไม่มี top-level `start_time`) และทำ interval union/deduplication ก่อนเสมอ
