@@ -208,3 +208,22 @@ FuelLog::query()->where('fuel_date', '>=', ...)->sum('cost_thb');
 #### 3. บทเรียนที่ได้รับ (Lessons Learned)
 - เมื่อเว็บขึ้น `503` ในขณะที่ static asset (`/sw.js`, `/favicon.ico`) ยังโหลด `200` ให้เช็ก `/logs/error_log` ทันทีว่าเป็น `AH02454: php-fpm.sock` หรือ ModSecurity WAF จะแยกปัญหาฝั่ง Server ออกจาก Laravel App-level crash ได้ภายในไม่กี่วินาที
 - การใช้ `pm = dynamic` พร้อม spare servers แทน `ondemand` ช่วยลดอาการ socket หายหรือค้างช่วง spin-up process ใหม่บน Plesk PHP-FPM ได้ดีกว่า
+
+---
+
+### Incident #008: SQLite `UNIQUE constraint failed` on Same-Day Health Webhook Upsert (`where('date', ...)`)
+- **วันที่/เวลา:** 2026-11-13 ~22:56 (GMT+7)
+- **ประเภท:** Database Driver Mismatch / Eloquent Date Lookup (`SQLSTATE[23000]`)
+- **ไฟล์ที่เกิดเหตุ:** `app/Http/Controllers/Portfolio/HealthWebhookController.php` (Line 406)
+- **ผลกระทบ:** ขณะทดสอบซิงก์ข้อมูล Watch 7 รอบที่สองในวันเดียวกันบน SQLite local test DB (`local_fresh.sqlite`), `HealthWebhookController::handle()` ยิง `INSERT` ทับแถวเดิมจนชน `UNIQUE constraint failed: portfolio_health_metrics.user_id, portfolio_health_metrics.date` และถูก `catch` ข้ามไปเงียบๆ ทำให้ยอดนอนของวันเดิมไม่อัปเดต
+
+#### 1. สาเหตุ (Root Cause)
+1. `HealthMetric::$casts` กำหนด `'date' => 'date'` ทำให้เมื่อสร้างแถวแรกด้วย SQLite, Eloquent เก็บค่าในคอลัมน์ TEXT เป็น `"2026-11-13 00:00:00"` (ต่างจาก MySQL ที่ตัดเป็น `"2026-11-13"`)
+2. คำสั่งค้นหาเดิม `HealthMetric::where('user_id', $userId)->where('date', $targetDate)->first()` เทียบเท่า `"2026-11-13 00:00:00" = "2026-11-13"` ซึ่งได้ `null` บน SQLite แล้วไปเข้า `HealthMetric::create(...)` ซ้ำจนชน Unique Index
+
+#### 2. การแก้ไข (Resolution)
+1. เปลี่ยน query lookup เป็น `->whereDate('date', $targetDate)` เพื่อให้เทียบเฉพาะวันที่ (`Y-m-d`) ได้ตรงกันทั้ง SQLite และ MySQL
+2. ทดสอบยิง `POST /api/health/webhook` ซ้ำวันเดียวกันบน local server (`127.0.0.1:8091`) จนยืนยันการอัปเดตแถวเดิมและเปลี่ยนระดับแจ้งเตือนได้สำเร็จ
+
+#### 3. บทเรียนที่ได้รับ (Lessons Learned)
+- คอลัมน์วันที่ที่ใช้ `date` cast ใน Model ต้องใช้ `->whereDate(...)` เวลา lookup เพื่อไม่ให้พังเมื่อสลับระหว่าง MySQL กับ SQLite (ทั้ง local และ test suite)

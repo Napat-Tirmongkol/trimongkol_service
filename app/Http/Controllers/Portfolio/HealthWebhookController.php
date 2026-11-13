@@ -403,7 +403,7 @@ class HealthWebhookController extends Controller
 
             try {
                 $existing = HealthMetric::where('user_id', $userId)
-                    ->where('date', $targetDate)
+                    ->whereDate('date', $targetDate)
                     ->first();
 
                 if ($existing) {
