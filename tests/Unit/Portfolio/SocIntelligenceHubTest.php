@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Portfolio;
 
+use App\Http\Controllers\Portfolio\GoogleCalendarController;
 use App\Services\Portfolio\KqlSnippetExtractor;
 use App\Services\Portfolio\SocShiftHealthAdvisor;
 use Illuminate\Support\Carbon;
@@ -142,5 +143,65 @@ class SocIntelligenceHubTest extends TestCase
         $this->assertSame('info', $stale['alert']['level']);
         $this->assertFalse($stale['should_notify']);
         $this->assertTrue($stale['sleep_summary']['is_sleep_stale']);
+    }
+
+    public function test_all_day_morning_or_off_shifts_are_not_misclassified_as_night_shifts(): void
+    {
+        $morningAllDay = GoogleCalendarController::classifyShiftType(
+            'แทนพี่เบลกะเช้า',
+            '2026-11-14T00:00:00+07:00',
+            '2026-11-14T23:59:59+07:00',
+            true
+        );
+        $this->assertSame('morning', $morningAllDay['type']);
+
+        $offAllDay = GoogleCalendarController::classifyShiftType(
+            'หยุด',
+            '2026-11-14T00:00:00+07:00',
+            '2026-11-14T23:59:59+07:00',
+            true
+        );
+        $this->assertSame('off', $offAllDay['type']);
+
+        $genericAllDay = GoogleCalendarController::classifyShiftType(
+            'ประชุมประจำสัปดาห์',
+            '2026-11-14T00:00:00+07:00',
+            '2026-11-14T23:59:59+07:00',
+            true
+        );
+        $this->assertSame('event', $genericAllDay['type']);
+
+        $explicitNightAllDay = GoogleCalendarController::classifyShiftType(
+            'กะดึก (แทนเวร)',
+            '2026-11-14T00:00:00+07:00',
+            '2026-11-14T23:59:59+07:00',
+            true
+        );
+        $this->assertSame('night', $explicitNightAllDay['type']);
+
+        // Defense in depth: even if a legacy cached payload still carries type='night' on แทนพี่เบลกะเช้า,
+        // SocShiftHealthAdvisor refuses to raise a night-shift alert or request push notification.
+        $nowMorning = Carbon::parse('2026-11-14 08:22:00', 'Asia/Bangkok');
+        $legacyBuggyShiftSummary = [
+            'today_shift' => [
+                'title'           => 'แทนพี่เบลกะเช้า',
+                'type'            => 'night',
+                'is_all_day'      => true,
+                'start_time'      => '2026-11-14T00:00:00+00:00',
+                'end_time'        => '2026-11-14T23:59:59+00:00',
+                'start_formatted' => 'ทั้งวัน',
+                'end_formatted'   => 'ทั้งวัน',
+            ],
+        ];
+        $eval = SocShiftHealthAdvisor::evaluate(
+            $legacyBuggyShiftSummary,
+            [
+                ['date' => '2026-11-13', 'sleep_minutes' => 366],
+                ['date' => '2026-11-12', 'sleep_minutes' => 240],
+            ],
+            $nowMorning
+        );
+        $this->assertNull($eval['target_night_shift']);
+        $this->assertFalse($eval['should_notify']);
     }
 }

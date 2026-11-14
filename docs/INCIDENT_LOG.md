@@ -247,3 +247,25 @@ FuelLog::query()->where('fuel_date', '>=', ...)->sum('cost_thb');
 
 #### 3. บทเรียนที่ได้รับ (Lessons Learned)
 - ห้ามบวกสะสม duration จาก telemetry session-based โดยตรงเหมือน bucket counters — ต้อง normalize ช่วง `[start, end)` (คำนวณ `start = session_end_time - duration_seconds` เมื่อไม่มี top-level `start_time`) และทำ interval union/deduplication ก่อนเสมอ
+
+---
+
+### Incident #010: All-Day Morning Shift (`แทนพี่เบลกะเช้า`) Misclassified as Night Shift & False Discord/LINE Alert
+- **วันที่/เวลา:** 2026-11-14 00:15 & 08:22 (GMT+7)
+- **ประเภท:** Logic Ordering / Timezone Mismatch Bug (`GoogleCalendarController::classifyShiftType` + `SocShiftHealthAdvisor`)
+- **ไฟล์ที่เกิดเหตุ:** `app/Http/Controllers/Portfolio/GoogleCalendarController.php`, `app/Services/Portfolio/SocShiftHealthAdvisor.php`
+- **ผลกระทบ:** อีเวนต์แบบ All-day บน Google Calendar ที่ชื่อว่า `แทนพี่เบลกะเช้า` และ `หยุด` ถูกจัดประเภทเป็น `กะดึก (Night Shift)` ทำให้ระบบยิงแจ้งเตือน `Night Shift Sleep Debt Warning` ปลอมเข้า Discord (`Spidey Bot`) และ LINE พร้อมข้อความ `(ทั้งวัน–ทั้งวัน น.)` ซ้ำ 2 รอบ (`00:15` และ `08:22`)
+
+#### 1. สาเหตุ (Root Cause)
+1. ใน `GoogleCalendarController::fetchUpcomingEvents()` เมื่อเจอ all-day event (`YYYY-MM-DD`) โค้ดเดิมใช้ `Carbon::parse($start)->startOfDay()` ซึ่งอิง timezone `UTC` ของแอป (`2026-11-14T00:00:00+00:00` = `07:00+07:00`) ทำให้ `$startHour` เป็น `0` และชั่วโมงนับถอยหลังคลาดเคลื่อน +7 ชม. (`อีก ~6.7 ชม.` ตอน `00:15`)
+2. ใน `GoogleCalendarController::classifyShiftType()` เงื่อนไขกะดึก (`$startHour >= 20 || $startHour <= 2`) ถูกตรวจ **ก่อน** คีย์เวิร์ด `เช้า`/`day` และ `หยุด`/`off` โดยไม่ได้แยกเช็ก `$isAllDay` ส่งผลให้ทุกอีเวนต์ทั้งวันที่เริ่มเวลา `00:00` (`$startHour === 0`) ถูกตีเป็น `'night'` ทั้งหมด แม้ชื่อจะมีคำว่า `กะเช้า` หรือ `หยุด`
+3. นอกจากนี้ `SocShiftHealthAdvisor::dispatchThrottledNotification()` พิมพ์ `$alert['recommended_action']` ซ้ำต่อท้าย `alert['message']` และโชว์ `ทั้งวัน–ทั้งวัน น.` เมื่อ `is_all_day` เป็น true
+
+#### 2. การแก้ไข (Resolution)
+1. ปรับ `GoogleCalendarController::classifyShiftType()` เป็น `public static` ให้ตรวจคีย์เวิร์ด (`wfh`, `off`/`หยุด`/`พัก`, `morning`/`เช้า`/`day`, `afternoon`/`บ่าย`, `night`/`ดึก`) **ก่อน** และใช้ time-hour heuristic เฉพาะอีเวนต์ที่ระบุเวลา (`!$isAllDay`) เท่านั้น
+2. บังคับใช้ timezone `Asia/Bangkok` ใน `fetchUpcomingEvents()` และ `getShiftSummary()` พร้อม re-normalize แคช `google_calendar_shifts.json` เก่าที่ติด `+00:00` / `'night'` ทันทีตอนโหลดข้อมูล
+3. เพิ่ม defense-in-depth ใน `SocShiftHealthAdvisor::findUpcomingNightShift()` เพื่อข้ามอีเวนต์ที่ชื่อระบุกะกลางวัน/วันหยุด หรือเป็น all-day ที่ไม่มีคำว่า `ดึก`/`night` พร้อมแก้รูปแบบเวลา `ตลอดวัน` และกันข้อความแนะนำซ้ำ
+4. เพิ่ม Unit Test ใน `tests/Unit/Portfolio/SocIntelligenceHubTest.php` (`test_all_day_morning_or_off_shifts_are_not_misclassified_as_night_shifts`)
+
+#### 3. บทเรียนที่ได้รับ (Lessons Learned)
+- ห้ามใช้ fallback heuristic จากชั่วโมง (`00:00`) ก่อนตรวจคำสำคัญ (keyword classification) และต้องแยก all-day event ออกจาก timed event รวมถึงระบุ timezone `Asia/Bangkok` ให้ชัดเมื่อ `config('app.timezone')` เป็น `UTC`

@@ -175,7 +175,8 @@ class GoogleCalendarController extends Controller
         $isConnected = ! empty($token['access_token']);
 
         $shifts = $instance->readShifts();
-        $now = Carbon::now();
+        $tz = 'Asia/Bangkok';
+        $now = Carbon::now($tz);
         $todayStart = $now->copy()->startOfDay();
         $todayEnd = $now->copy()->endOfDay();
         $tomorrowStart = $now->copy()->addDay()->startOfDay();
@@ -197,9 +198,31 @@ class GoogleCalendarController extends Controller
         ];
 
         foreach ($shifts as $s) {
+            if (! is_array($s) || empty($s['start_time']) || empty($s['end_time'])) {
+                continue;
+            }
             try {
-                $start = Carbon::parse($s['start_time']);
-                $end = Carbon::parse($s['end_time']);
+                $isAllDay = ! empty($s['is_all_day']);
+                if ($isAllDay && str_ends_with((string) $s['start_time'], '+00:00')) {
+                    // Repair legacy cached all-day UTC timestamps onto Asia/Bangkok calendar day bounds
+                    $s['start_time'] = Carbon::parse(substr((string) $s['start_time'], 0, 10), $tz)->startOfDay()->toIso8601String();
+                    $endDay = Carbon::parse(substr((string) $s['end_time'], 0, 10), $tz)->endOfDay()->toIso8601String();
+                    $s['end_time'] = $endDay;
+                }
+
+                $reclassified = self::classifyShiftType(
+                    (string) ($s['title'] ?? ''),
+                    (string) $s['start_time'],
+                    (string) $s['end_time'],
+                    $isAllDay
+                );
+                $s['type'] = $reclassified['type'];
+                $s['label'] = $reclassified['label'];
+                $s['icon'] = $reclassified['icon'];
+                $s['badge_color'] = $reclassified['badge_color'];
+
+                $start = Carbon::parse($s['start_time'])->timezone($tz);
+                $end = Carbon::parse($s['end_time'])->timezone($tz);
 
                 // Check overlap with Today
                 if ($start->lte($todayEnd) && $end->gte($todayStart)) {
@@ -325,18 +348,20 @@ class GoogleCalendarController extends Controller
 
                     if (! $start) continue;
 
-                    // Normalize date-only events to start at 00:00 and end at 23:59:59
+                    $tz = 'Asia/Bangkok';
                     $isAllDay = ! str_contains($start, 'T');
                     if ($isAllDay) {
-                        $startDt = Carbon::parse($start)->startOfDay()->toIso8601String();
+                        $startDt = Carbon::parse($start, $tz)->startOfDay()->toIso8601String();
                         // Google end date for all day event is exclusive (+1 day)
-                        $endDt = Carbon::parse($end)->subSecond()->toIso8601String();
+                        $endDt = Carbon::parse($end, $tz)->subSecond()->toIso8601String();
                     } else {
-                        $startDt = Carbon::parse($start)->toIso8601String();
-                        $endDt = Carbon::parse($end)->toIso8601String();
+                        $startDt = Carbon::parse($start)->timezone($tz)->toIso8601String();
+                        $endDt = Carbon::parse($end)->timezone($tz)->toIso8601String();
                     }
 
-                    $type = $this->classifyShiftType($summary, $startDt, $endDt);
+                    $type = self::classifyShiftType($summary, $startDt, $endDt, $isAllDay);
+                    $startCarbon = Carbon::parse($startDt)->timezone($tz);
+                    $endCarbon = Carbon::parse($endDt)->timezone($tz);
 
                     $allShifts[] = [
                         'id' => $item['id'] ?? '',
@@ -349,10 +374,10 @@ class GoogleCalendarController extends Controller
                         'is_all_day' => $isAllDay,
                         'start_time' => $startDt,
                         'end_time' => $endDt,
-                        'start_date' => substr($startDt, 0, 10),
-                        'start_formatted' => $isAllDay ? 'ทั้งวัน' : Carbon::parse($startDt)->format('H:i'),
-                        'end_formatted' => $isAllDay ? 'ทั้งวัน' : Carbon::parse($endDt)->format('H:i'),
-                        'day_formatted' => Carbon::parse($startDt)->translatedFormat('D d M'),
+                        'start_date' => $startCarbon->format('Y-m-d'),
+                        'start_formatted' => $isAllDay ? 'ทั้งวัน' : $startCarbon->format('H:i'),
+                        'end_formatted' => $isAllDay ? 'ทั้งวัน' : $endCarbon->format('H:i'),
+                        'day_formatted' => $startCarbon->translatedFormat('D d M'),
                         'location' => $item['location'] ?? null,
                     ];
                 }
@@ -365,59 +390,71 @@ class GoogleCalendarController extends Controller
         }
     }
 
-    private function classifyShiftType(string $summary, string $start, string $end): array
+    public static function classifyShiftType(string $summary, string $start, string $end, bool $isAllDay = false): array
     {
         $lower = mb_strtolower($summary);
-        $startHour = Carbon::parse($start)->hour;
+        $startHour = Carbon::parse($start)->timezone('Asia/Bangkok')->hour;
 
-        // WFH
-        if (str_contains($lower, 'wfh') || str_contains($lower, 'work from home')) {
-            return [
+        $metaMap = [
+            'wfh' => [
                 'type' => 'wfh',
                 'label' => 'WFH (ทำงานที่บ้าน)',
                 'icon' => '💻',
                 'badge_color' => 'bg-sky-500/20 text-sky-300 border-sky-500/30',
-            ];
-        }
-
-        // Night Shift (กะดึก)
-        if (str_contains($lower, 'ดึก') || str_contains($lower, 'night') || $startHour >= 20 || $startHour <= 2) {
-            return [
-                'type' => 'night',
-                'label' => 'กะดึก (Night Shift)',
-                'icon' => '🌙',
-                'badge_color' => 'bg-purple-500/20 text-purple-300 border-purple-500/30',
-            ];
-        }
-
-        // Morning Shift (กะเช้า / Day Shift)
-        if (str_contains($lower, 'day') || str_contains($lower, 'เช้า') || str_contains($lower, 'morning') || ($startHour >= 6 && $startHour <= 10)) {
-            return [
-                'type' => 'morning',
-                'label' => 'กะเช้า / Day Shift',
-                'icon' => '☀️',
-                'badge_color' => 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-            ];
-        }
-
-        // Afternoon Shift (กะบ่าย)
-        if (str_contains($lower, 'บ่าย') || str_contains($lower, 'afternoon') || ($startHour >= 14 && $startHour <= 16)) {
-            return [
-                'type' => 'afternoon',
-                'label' => 'กะบ่าย (Afternoon Shift)',
-                'icon' => '⛅',
-                'badge_color' => 'bg-blue-500/20 text-blue-300 border-blue-500/30',
-            ];
-        }
-
-        // Off Day (วันหยุด)
-        if (str_contains($lower, 'off') || str_contains($lower, 'หยุด') || str_contains($lower, 'พัก')) {
-            return [
+            ],
+            'off' => [
                 'type' => 'off',
                 'label' => 'วันหยุด (Off Day)',
                 'icon' => '🏖️',
                 'badge_color' => 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-            ];
+            ],
+            'morning' => [
+                'type' => 'morning',
+                'label' => 'กะเช้า / Day Shift',
+                'icon' => '☀️',
+                'badge_color' => 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+            ],
+            'afternoon' => [
+                'type' => 'afternoon',
+                'label' => 'กะบ่าย (Afternoon Shift)',
+                'icon' => '⛅',
+                'badge_color' => 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+            ],
+            'night' => [
+                'type' => 'night',
+                'label' => 'กะดึก (Night Shift)',
+                'icon' => '🌙',
+                'badge_color' => 'bg-purple-500/20 text-purple-300 border-purple-500/30',
+            ],
+        ];
+
+        // Match explicit title keywords before time-based heuristics so all-day 00:00 events don't misfire as night shifts
+        if (str_contains($lower, 'wfh') || str_contains($lower, 'work from home')) {
+            return $metaMap['wfh'];
+        }
+        if (str_contains($lower, 'off') || str_contains($lower, 'หยุด') || str_contains($lower, 'พัก')) {
+            return $metaMap['off'];
+        }
+        if (str_contains($lower, 'day') || str_contains($lower, 'เช้า') || str_contains($lower, 'morning')) {
+            return $metaMap['morning'];
+        }
+        if (str_contains($lower, 'บ่าย') || str_contains($lower, 'afternoon')) {
+            return $metaMap['afternoon'];
+        }
+        if (str_contains($lower, 'ดึก') || str_contains($lower, 'night')) {
+            return $metaMap['night'];
+        }
+
+        if (! $isAllDay) {
+            if ($startHour >= 20 || $startHour <= 2) {
+                return $metaMap['night'];
+            }
+            if ($startHour >= 6 && $startHour <= 10) {
+                return $metaMap['morning'];
+            }
+            if ($startHour >= 14 && $startHour <= 16) {
+                return $metaMap['afternoon'];
+            }
         }
 
         return [

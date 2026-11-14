@@ -231,7 +231,9 @@ class SocShiftHealthAdvisor
         $sleepHoursText = $recentSleep !== null ? self::formatHours($recentSleep) : null;
         $avgText = $avg3dSleep !== null ? self::formatHours($avg3dSleep) : null;
         $countdownText = $hoursToShift > 0.5 ? ' (อีก ~' . self::formatHourDecimal($hoursToShift) . ' ชม.)' : '';
-        $shiftWindowText = "{$whenText}มีเวรดึก ({$startFmt}–{$endFmt} น.){$countdownText}";
+        $isAllDayWindow = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($nightShift['is_all_day']);
+        $windowHoursLabel = $isAllDayWindow ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
+        $shiftWindowText = "{$whenText}มีเวรดึก ({$windowHoursLabel}){$countdownText}";
 
         if ($recentSleep === null) {
             return [
@@ -330,12 +332,16 @@ class SocShiftHealthAdvisor
         $hoursToShift = (float) ($nightShift['hours_to_start'] ?? 0);
         $neededMinutes = max(60, 420 - $recentSleep);
         $neededHoursText = self::formatHourDecimal($neededMinutes / 60);
+        $startFmt = (string) ($nightShift['start_formatted'] ?? '');
+        $startSuffix = ($startFmt !== '' && $startFmt !== 'ทั้งวัน' && empty($nightShift['is_all_day']))
+            ? " ({$startFmt} น.)"
+            : '';
 
         if ($hoursToShift <= 16.0) {
-            return "แนะนำนอนตุนเพิ่ม ~{$neededHoursText} ชม. หรือจัด Power Nap 20–30 นาทีก่อนเข้ากะ ({$nightShift['start_formatted']} น.)";
+            return "แนะนำนอนตุนเพิ่ม ~{$neededHoursText} ชม. หรือจัด Power Nap 20–30 นาทีก่อนเข้ากะ{$startSuffix}";
         }
 
-        return "คืนนี้ควรรีบเข้านอนให้ครบ 7–8 ชม. และเผื่อ Anchor Sleep ช่วงเย็นพรุ่งนี้ก่อนเข้ากะ ({$nightShift['start_formatted']} น.)";
+        return "คืนนี้ควรรีบเข้านอนให้ครบ 7–8 ชม. และเผื่อ Anchor Sleep ช่วงเย็นพรุ่งนี้ก่อนเข้ากะ{$startSuffix}";
     }
 
     private static function findUpcomingNightShift(array $shiftSummary, Carbon $now): ?array
@@ -368,6 +374,21 @@ class SocShiftHealthAdvisor
         foreach ($candidates as $entry) {
             $shift = $entry['shift'];
             if (! is_array($shift) || ($shift['type'] ?? '') !== 'night') {
+                continue;
+            }
+
+            $lowerTitle = mb_strtolower((string) ($shift['title'] ?? ''));
+            $hasNightKeyword = str_contains($lowerTitle, 'ดึก') || str_contains($lowerTitle, 'night');
+            $hasNonNightKeyword = str_contains($lowerTitle, 'เช้า')
+                || str_contains($lowerTitle, 'morning')
+                || str_contains($lowerTitle, 'day')
+                || str_contains($lowerTitle, 'บ่าย')
+                || str_contains($lowerTitle, 'afternoon')
+                || str_contains($lowerTitle, 'หยุด')
+                || str_contains($lowerTitle, 'off')
+                || str_contains($lowerTitle, 'พัก')
+                || str_contains($lowerTitle, 'wfh');
+            if (($hasNonNightKeyword && ! $hasNightKeyword) || (! empty($shift['is_all_day']) && ! $hasNightKeyword)) {
                 continue;
             }
 
@@ -514,13 +535,18 @@ class SocShiftHealthAdvisor
         }
 
         $shiftTitle = $alert['target_shift']['title'] ?? 'SOC Night Shift';
-        $shiftTime = ($alert['target_shift']['start_formatted'] ?? '23:00') . '–' . ($alert['target_shift']['end_formatted'] ?? '07:00');
+        $startFmt = (string) ($alert['target_shift']['start_formatted'] ?? '23:00');
+        $endFmt = (string) ($alert['target_shift']['end_formatted'] ?? '07:00');
+        $isAllDay = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($alert['target_shift']['is_all_day']);
+        $shiftTimeLabel = $isAllDay ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
         $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
+        $message = (string) ($alert['message'] ?? '');
+        $recommended = (string) ($alert['recommended_action'] ?? '');
         $text = implode("\n", array_filter([
             "🛡️ [SOC Health Radar] {$alert['title']}",
-            "📅 กะงาน: {$shiftTitle} ({$shiftTime} น.)",
-            "💤 {$alert['message']}",
-            ! empty($alert['recommended_action']) ? "✅ แนะนำ: {$alert['recommended_action']}" : null,
+            "📅 กะงาน: {$shiftTitle} ({$shiftTimeLabel})",
+            "💤 {$message}",
+            ($recommended !== '' && ! str_contains($message, $recommended)) ? "✅ แนะนำ: {$recommended}" : null,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));
 
