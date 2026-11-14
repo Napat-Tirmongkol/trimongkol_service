@@ -204,4 +204,106 @@ class SocIntelligenceHubTest extends TestCase
         $this->assertNull($eval['target_night_shift']);
         $this->assertFalse($eval['should_notify']);
     }
+
+    public function test_bedtime_plan_calculates_post_shift_recovery_window_and_cycles(): void
+    {
+        $now = Carbon::parse('2026-11-14 10:45:00', 'Asia/Bangkok');
+
+        // 08:00-20:00 morning shift today + tomorrow off + sleep debt => 6 cycles (22:00-22:15 -> 07:15)
+        $evalRecovery = SocShiftHealthAdvisor::evaluate(
+            [
+                'today_shift' => [
+                    'title'           => 'แทนพี่เบลกะเช้า',
+                    'type'            => 'morning',
+                    'is_all_day'      => false,
+                    'start_time'      => '2026-11-14T08:00:00+07:00',
+                    'end_time'        => '2026-11-14T20:00:00+07:00',
+                    'start_formatted' => '08:00',
+                    'end_formatted'   => '20:00',
+                ],
+                'tomorrow_shift' => [
+                    'title'           => 'หยุด',
+                    'type'            => 'off',
+                    'is_all_day'      => true,
+                    'start_time'      => '2026-11-15T00:00:00+07:00',
+                    'end_time'        => '2026-11-15T23:59:59+07:00',
+                    'start_formatted' => 'ทั้งวัน',
+                    'end_formatted'   => 'ทั้งวัน',
+                ],
+                'upcoming' => [
+                    [
+                        'title'           => 'แทนพี่เบลกะเช้า',
+                        'type'            => 'morning',
+                        'is_all_day'      => false,
+                        'start_time'      => '2026-11-16T08:00:00+07:00',
+                        'end_time'        => '2026-11-16T20:00:00+07:00',
+                        'start_formatted' => '08:00',
+                        'end_formatted'   => '20:00',
+                    ],
+                ],
+            ],
+            [
+                ['date' => '2026-11-14', 'sleep_minutes' => 367],
+                ['date' => '2026-11-13', 'sleep_minutes' => 240],
+                ['date' => '2026-11-12', 'sleep_minutes' => 240],
+            ],
+            $now
+        );
+
+        $plan = $evalRecovery['bedtime_plan'] ?? null;
+        $this->assertIsArray($plan);
+        $this->assertSame('post_shift_recovery', $plan['mode']);
+        $this->assertSame('22:00–22:15 น.', $plan['bedtime_window']);
+        $this->assertStringContainsString('07:15 น.', $plan['wake_time']);
+        $this->assertSame('23:30 น.', $plan['cutoff_time']);
+        $this->assertStringContainsString('22:00–22:15 น.', $plan['short_line']);
+
+        // Morning shift today + tomorrow 08:00 morning shift => 5 cycles capped before tomorrow start
+        $planWorkTomorrow = SocShiftHealthAdvisor::calculateBedtimePlan(
+            [
+                'today_shift' => [
+                    'title'           => 'Day',
+                    'type'            => 'morning',
+                    'is_all_day'      => false,
+                    'start_time'      => '2026-11-14T08:00:00+07:00',
+                    'end_time'        => '2026-11-14T20:00:00+07:00',
+                    'start_formatted' => '08:00',
+                    'end_formatted'   => '20:00',
+                ],
+                'tomorrow_shift' => [
+                    'title'           => 'Day',
+                    'type'            => 'morning',
+                    'is_all_day'      => false,
+                    'start_time'      => '2026-11-15T08:00:00+07:00',
+                    'end_time'        => '2026-11-15T20:00:00+07:00',
+                    'start_formatted' => '08:00',
+                    'end_formatted'   => '20:00',
+                ],
+            ],
+            ['fresh_sleep_minutes' => 360, 'avg_3d_sleep_minutes' => 360],
+            $now
+        );
+        $this->assertSame('post_shift_work_tomorrow', $planWorkTomorrow['mode']);
+        $this->assertSame('22:00–22:15 น.', $planWorkTomorrow['bedtime_window']);
+        $this->assertSame('05:45 น.', $planWorkTomorrow['wake_time']);
+
+        // Post-night-shift morning window (checked 10:45 after 20:00-08:00 shift)
+        $planPostNight = SocShiftHealthAdvisor::calculateBedtimePlan(
+            [
+                'today_shift' => [
+                    'title'           => 'Night',
+                    'type'            => 'night',
+                    'is_all_day'      => false,
+                    'start_time'      => '2026-11-18T20:00:00+07:00',
+                    'end_time'        => '2026-11-21T08:00:00+07:00',
+                    'start_formatted' => '20:00',
+                    'end_formatted'   => '08:00',
+                ],
+            ],
+            ['fresh_sleep_minutes' => 330, 'avg_3d_sleep_minutes' => 330],
+            Carbon::parse('2026-11-19 10:45:00', 'Asia/Bangkok')
+        );
+        $this->assertSame('post_night', $planPostNight['mode']);
+        $this->assertSame('09:00–09:30 น.', $planPostNight['bedtime_window']);
+    }
 }

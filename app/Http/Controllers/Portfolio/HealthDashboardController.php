@@ -152,6 +152,7 @@ class HealthDashboardController extends Controller
         $shiftEval = SocShiftHealthAdvisor::evaluateForUser($userId, $calendarSummary);
         $shiftScore = (int) ($shiftEval['shift_score'] ?? 8);
         $shiftFatigueAlert = $shiftEval['alert'] ?? null;
+        $bedtimePlan = $shiftEval['bedtime_plan'] ?? null;
         $shiftAlertSnapshot = SocShiftHealthAdvisor::getLatestSnapshot();
         $activeAlertChannels = SocShiftHealthAdvisor::activeChannelNames();
         $healthDiscordWebhook = DiscordNotifier::healthWebhook();
@@ -223,6 +224,7 @@ class HealthDashboardController extends Controller
             'todayShift',
             'tomorrowShift',
             'shiftFatigueAlert',
+            'bedtimePlan',
             'shiftAlertSnapshot',
             'activeAlertChannels',
             'healthDiscordWebhook',
@@ -330,11 +332,16 @@ class HealthDashboardController extends Controller
         $scoreLabel = $ctx['readinessMeta']['label'] ?? '';
         $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
 
+        $bedtimeLine = is_array($ctx['bedtimePlan'] ?? null)
+            ? ($ctx['bedtimePlan']['short_line'] ?? null)
+            : null;
+
         return implode("\n", array_filter([
             "🛡️ [SOC Health Radar] 📊 สรุปตารางกะ & สุขภาพจริง (Readiness {$score}/100 · {$scoreLabel})",
             '📅 วันนี้: ' . $fmtShift($ctx['todayShift'] ?? null) . ' | พรุ่งนี้: ' . $fmtShift($ctx['tomorrowShift'] ?? null),
             $nightLine,
             "💤 Watch 7: นอนล่าสุด {$sleepText}{$avgText} · เดิน {$stepsText} · HR {$hrText} ({$syncText})",
+            $bedtimeLine,
             $adviceLine,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));

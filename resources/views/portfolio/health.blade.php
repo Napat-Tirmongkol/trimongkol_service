@@ -450,6 +450,30 @@
             </div>
         @endif
 
+        {{-- Recommended Bedtime & Sleep-Cycle Recovery Plan (recomputed dynamically per shift & sleep debt) --}}
+        @if (!empty($bedtimePlan))
+            <div id="health-bedtime-plan" class="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div class="text-xs sm:text-sm font-bold text-white">
+                        🛏️ เวลานอนแนะนำ ({{ $bedtimePlan['context_label'] }})
+                    </div>
+                    <span class="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300 shrink-0">
+                        {{ $bedtimePlan['cycles_label'] }}
+                    </span>
+                </div>
+                <div class="text-xs sm:text-sm text-slate-200">
+                    เข้านอน <span class="font-bold text-sky-300 font-mono">{{ $bedtimePlan['bedtime_window'] }}</span>
+                    <span class="text-slate-400"> · ตื่น</span>
+                    <span class="font-bold text-emerald-300 font-mono">{{ $bedtimePlan['wake_time'] }}</span>
+                    <span class="text-slate-400"> · ห้ามเกิน</span>
+                    <span class="font-bold text-amber-300 font-mono">{{ $bedtimePlan['cutoff_time'] }}</span>
+                </div>
+                @if (!empty($bedtimePlan['note']))
+                    <p class="text-[11px] text-slate-400">{{ $bedtimePlan['note'] }}</p>
+                @endif
+            </div>
+        @endif
+
         {{-- Personal Health & Shift Discord Webhook Settings (isolated from Admin work Spidey Bot) --}}
         <div id="health-discord-settings" class="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-950 p-5 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">

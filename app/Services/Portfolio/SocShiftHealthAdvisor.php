@@ -68,15 +68,19 @@ class SocShiftHealthAdvisor
         $recentSleep = $sleepSummary['fresh_sleep_minutes'];
         $avg3dSleep = $sleepSummary['avg_3d_sleep_minutes'];
         $hrDelta = $sleepSummary['resting_hr_delta'];
+        $bedtimePlan = self::calculateBedtimePlan($shiftSummary, $sleepSummary, $now);
 
         if ($nextNightShift !== null) {
-            return self::evaluateWithUpcomingNightShift(
+            $result = self::evaluateWithUpcomingNightShift(
                 $nextNightShift,
                 $recentSleep,
                 $avg3dSleep,
                 $hrDelta,
                 $sleepSummary
             );
+            $result['bedtime_plan'] = $bedtimePlan;
+
+            return $result;
         }
 
         // No upcoming night shift within 36 hours: check today's general shift context
@@ -104,6 +108,7 @@ class SocShiftHealthAdvisor
                 'should_notify'      => false,
                 'target_night_shift' => null,
                 'sleep_summary'      => $sleepSummary,
+                'bedtime_plan'       => $bedtimePlan,
             ];
         }
 
@@ -125,6 +130,7 @@ class SocShiftHealthAdvisor
                 'should_notify'      => false,
                 'target_night_shift' => null,
                 'sleep_summary'      => $sleepSummary,
+                'bedtime_plan'       => $bedtimePlan,
             ];
         }
 
@@ -134,6 +140,7 @@ class SocShiftHealthAdvisor
             'should_notify'      => false,
             'target_night_shift' => null,
             'sleep_summary'      => $sleepSummary,
+            'bedtime_plan'       => $bedtimePlan,
         ];
     }
 
@@ -155,12 +162,16 @@ class SocShiftHealthAdvisor
             'shift_score'        => $evaluation['shift_score'],
             'alert'              => $evaluation['alert'],
             'sleep_summary'      => $evaluation['sleep_summary'],
+            'bedtime_plan'       => $evaluation['bedtime_plan'] ?? null,
             'dispatched'         => false,
             'dispatch_status'    => 'skipped',
         ];
 
         if ($sleepSynced && $evaluation['should_notify'] && $evaluation['alert'] !== null) {
-            $dispatchResult = self::dispatchThrottledNotification($evaluation['alert']);
+            $dispatchResult = self::dispatchThrottledNotification(
+                $evaluation['alert'],
+                $evaluation['bedtime_plan'] ?? null
+            );
             $snapshot['dispatched'] = $dispatchResult['sent'];
             $snapshot['dispatch_status'] = $dispatchResult['status'];
             $snapshot['channels'] = $dispatchResult['channels'];
@@ -224,6 +235,184 @@ class SocShiftHealthAdvisor
         $isAllDay = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($shift['is_all_day']);
 
         return $isAllDay ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
+    }
+
+    /**
+     * Compute practical bedtime, sleep-cycle wake targets, and cutoff guardrails from current shift schedule & sleep debt.
+     *
+     * @param array<string, mixed> $shiftSummary
+     * @param array<string, mixed> $sleepSummary
+     * @return array<string, mixed>
+     */
+    public static function calculateBedtimePlan(array $shiftSummary, array $sleepSummary, ?Carbon $now = null): array
+    {
+        $now = ($now ? $now->copy() : Carbon::now(self::TZ))->timezone(self::TZ);
+        $todayShift = is_array($shiftSummary['today_shift'] ?? null) ? $shiftSummary['today_shift'] : null;
+        $tomorrowShift = is_array($shiftSummary['tomorrow_shift'] ?? null) ? $shiftSummary['tomorrow_shift'] : null;
+        $upcoming = is_array($shiftSummary['upcoming'] ?? null) ? $shiftSummary['upcoming'] : [];
+
+        $latestSleep = $sleepSummary['fresh_sleep_minutes'] ?? $sleepSummary['latest_sleep_minutes'] ?? null;
+        $avg3dSleep = $sleepSummary['avg_3d_sleep_minutes'] ?? null;
+        $hasSleepDebt = ($latestSleep !== null && $latestSleep < 420)
+            || ($avg3dSleep !== null && $avg3dSleep < 420);
+
+        $todayType = (string) ($todayShift['type'] ?? '');
+        $tomorrowType = (string) ($tomorrowShift['type'] ?? '');
+        $tomorrowTimedMorning = $tomorrowShift
+            && empty($tomorrowShift['is_all_day'])
+            && ! empty($tomorrowShift['start_time'])
+            && in_array($tomorrowType, ['morning', 'day', 'afternoon'], true);
+
+        $nextMorningShift = null;
+        foreach ($upcoming as $item) {
+            if (! is_array($item) || ! empty($item['is_all_day']) || empty($item['start_time'])) {
+                continue;
+            }
+            if (in_array((string) ($item['type'] ?? ''), ['morning', 'day'], true)) {
+                $itemStart = self::parseShiftCarbon($item['start_time'], $item['start_formatted'] ?? '08:00', $now);
+                if ($itemStart->gt($now->copy()->endOfDay())) {
+                    $nextMorningShift = $item;
+                    break;
+                }
+            }
+        }
+
+        if ($todayType === 'night') {
+            $isAllDayNight = ! empty($todayShift['is_all_day']);
+            $startParsed = $isAllDayNight
+                ? $now->copy()->setTime(20, 0, 0)
+                : self::parseShiftCarbon((string) ($todayShift['start_time'] ?? ''), $todayShift['start_formatted'] ?? '20:00', $now);
+            $endParsed = $isAllDayNight
+                ? $now->copy()->setTime(8, 0, 0)
+                : self::parseShiftCarbon((string) ($todayShift['end_time'] ?? ''), $todayShift['end_formatted'] ?? '08:00', $now);
+            $morningOffHour = $endParsed->hour <= 12 ? $endParsed : $now->copy()->setTime(8, 0, 0);
+
+            if ($now->hour >= 6 && $now->hour < 17 && ($startParsed->lt($now) || ! $isAllDayNight)) {
+                $clockOut = $now->copy()->setTime($morningOffHour->hour, $morningOffHour->minute, 0);
+                $bedStart = $clockOut->copy()->addMinutes(60);
+                $bedEnd = $bedStart->copy()->addMinutes(30);
+                $wakeTarget = $bedStart->copy()->addMinutes(15 + 450);
+
+                return [
+                    'mode'           => 'post_night',
+                    'context_label'  => "หลังออกกะดึก {$clockOut->format('H:i')} น.",
+                    'bedtime_window' => "{$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น.",
+                    'wake_time'      => "{$wakeTarget->format('H:i')} น.",
+                    'cycles_label'   => '5 Cycles (7.5 ชม.)',
+                    'cutoff_time'    => $bedEnd->copy()->addMinutes(30)->format('H:i') . ' น.',
+                    'short_line'     => "🛏️ เวลานอนแนะนำ (หลังออกกะดึก {$clockOut->format('H:i')} น.): {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wakeTarget->format('H:i')} น. (5 Cycles · 7.5 ชม.)",
+                    'note'           => 'ปิดห้องให้มืดสนิทหลังออกเวรเพื่อให้หลับลึกก่อนรอบกะถัดไป',
+                ];
+            }
+
+            $shiftStartTonight = $now->copy()->setTime($startParsed->hour >= 18 ? $startParsed->hour : 20, $startParsed->minute, 0);
+            $napEnd = $shiftStartTonight->copy()->subMinutes(90);
+            $napStart = $napEnd->copy()->subMinutes(90);
+
+            return [
+                'mode'           => 'pre_night',
+                'context_label'  => "เตรียมเข้ากะดึก {$shiftStartTonight->format('H:i')} น.",
+                'bedtime_window' => "งีบ {$napStart->format('H:i')}–{$napEnd->format('H:i')} น.",
+                'wake_time'      => "ตื่นก่อนเข้ากะ 90 นาที ({$napEnd->format('H:i')} น.)",
+                'cycles_label'   => '1 Cycle (90 นาที) / Power Nap 20–30 นาที',
+                'cutoff_time'    => $napEnd->format('H:i') . ' น.',
+                'short_line'     => "🛏️ แผนพักก่อนเข้ากะดึก {$shiftStartTonight->format('H:i')} น.: งีบ {$napStart->format('H:i')}–{$napEnd->format('H:i')} น. (1 Cycle 90 นาที จบก่อนเข้ากะ 90 นาที)",
+                'note'           => 'หลีกเลี่ยงคาเฟอีนหลัง 14:00 น. หากตั้งใจงีบก่อนเข้าเวร',
+            ];
+        }
+
+        $hasTimedShiftToday = $todayShift
+            && empty($todayShift['is_all_day'])
+            && ! empty($todayShift['end_time'])
+            && $todayType !== 'off';
+
+        if ($hasTimedShiftToday) {
+            $endParsed = self::parseShiftCarbon((string) $todayShift['end_time'], (string) ($todayShift['end_formatted'] ?? '20:00'), $now);
+            $clockOutToday = $now->copy()->setTime($endParsed->hour, $endParsed->minute, 0);
+            $windDownMins = $clockOutToday->hour <= 20 ? 120 : 75;
+            $bedStart = $clockOutToday->copy()->addMinutes($windDownMins);
+            $bedEnd = $bedStart->copy()->addMinutes(15);
+            $fallAsleep = $bedStart->copy()->addMinutes(15);
+
+            if ($tomorrowTimedMorning) {
+                $tmrwStart = self::parseShiftCarbon((string) $tomorrowShift['start_time'], (string) ($tomorrowShift['start_formatted'] ?? '08:00'), $now->copy()->addDay());
+                $latestWake = $tmrwStart->copy()->subMinutes(90);
+                $wake5 = $fallAsleep->copy()->addMinutes(450);
+                if ($wake5->gt($latestWake)) {
+                    $wake5 = $latestWake;
+                    $bedStart = $wake5->copy()->subMinutes(465);
+                    if ($bedStart->lt($clockOutToday->copy()->addMinutes(90))) {
+                        $bedStart = $clockOutToday->copy()->addMinutes(90);
+                    }
+                    $bedEnd = $bedStart->copy()->addMinutes(15);
+                }
+
+                return [
+                    'mode'           => 'post_shift_work_tomorrow',
+                    'context_label'  => "หลังเลิกงาน {$clockOutToday->format('H:i')} น. (พรุ่งนี้เข้ากะ {$tmrwStart->format('H:i')} น.)",
+                    'bedtime_window' => "{$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น.",
+                    'wake_time'      => "{$wake5->format('H:i')} น.",
+                    'cycles_label'   => '5 Cycles (7.5 ชม.)',
+                    'cutoff_time'    => $bedStart->copy()->addMinutes(45)->format('H:i') . ' น.',
+                    'short_line'     => "🛏️ เวลานอนหลังเลิกงาน ({$clockOutToday->format('H:i')} น.): {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wake5->format('H:i')} น. (5 Cycles · 7.5 ชม. ก่อนเข้ากะ {$tmrwStart->format('H:i')} น.)",
+                    'note'           => 'เผื่อเวลาเดินทางและ Wind-down หลังเลิกงาน 1.5–2 ชม. ก่อนขึ้นเตียง',
+                ];
+            }
+
+            $useSixCycles = $hasSleepDebt && ($tomorrowType === 'off' || $tomorrowShift === null);
+            $cyclesMin = $useSixCycles ? 540 : 450;
+            $cyclesLabel = $useSixCycles ? '6 Cycles · 9 ชม. (ชดเชยหนี้การนอน)' : '5 Cycles · 7.5 ชม.';
+            $wakeTarget = $fallAsleep->copy()->addMinutes($cyclesMin);
+            $altWake5 = $fallAsleep->copy()->addMinutes(450);
+            $cutoff = ($useSixCycles && $nextMorningShift) ? '23:30 น.' : $bedStart->copy()->addMinutes(60)->format('H:i') . ' น.';
+            $ctxTomorrowNote = $tomorrowType === 'off' ? 'พรุ่งนี้วันหยุด' : 'พรุ่งนี้ไม่มีกะเช้าด่วน';
+
+            return [
+                'mode'           => 'post_shift_recovery',
+                'context_label'  => "หลังเลิกงาน {$clockOutToday->format('H:i')} น. ({$ctxTomorrowNote})",
+                'bedtime_window' => "{$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น.",
+                'wake_time'      => "{$wakeTarget->format('H:i')} น." . ($useSixCycles ? " (หรือ {$altWake5->format('H:i')} น. สำหรับ 5 Cycles)" : ''),
+                'cycles_label'   => $cyclesLabel,
+                'cutoff_time'    => $cutoff,
+                'short_line'     => "🛏️ เวลานอนหลังเลิกงาน ({$clockOutToday->format('H:i')} น.): {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wakeTarget->format('H:i')} น. ({$cyclesLabel}; ไม่เกิน {$cutoff})",
+                'note'           => 'งดคาเฟอีน/มื้อหนักหลังเลิกงาน 30 นาที และวางหน้าจอ 15 นาทีก่อนนอน',
+            ];
+        }
+
+        if ($tomorrowTimedMorning) {
+            $tmrwStart = self::parseShiftCarbon((string) $tomorrowShift['start_time'], (string) ($tomorrowShift['start_formatted'] ?? '08:00'), $now->copy()->addDay());
+            $wake = $tmrwStart->copy()->subMinutes(105);
+            $bedStart = $wake->copy()->subMinutes(465);
+            $bedEnd = $bedStart->copy()->addMinutes(15);
+
+            return [
+                'mode'           => 'rest_before_morning',
+                'context_label'  => "คืนนี้ (พรุ่งนี้มีกะ {$tmrwStart->format('H:i')} น.)",
+                'bedtime_window' => "{$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น.",
+                'wake_time'      => "{$wake->format('H:i')} น.",
+                'cycles_label'   => '5 Cycles (7.5 ชม.)',
+                'cutoff_time'    => $bedEnd->copy()->addMinutes(30)->format('H:i') . ' น.',
+                'short_line'     => "🛏️ แผนเข้านอนคืนนี้: {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wake->format('H:i')} น. (5 Cycles · 7.5 ชม. ก่อนเข้ากะ {$tmrwStart->format('H:i')} น.)",
+                'note'           => 'คุมเวลาตื่นให้พร้อมก่อนเข้าเวร 90–105 นาที',
+            ];
+        }
+
+        $bedStart = $now->copy()->setTime(22, 30, 0);
+        $bedEnd = $now->copy()->setTime(23, 0, 0);
+        $cyclesMin = $hasSleepDebt ? 540 : 450;
+        $cyclesLabel = $hasSleepDebt ? '6 Cycles · 9 ชม. (ฟื้นฟูหนี้การนอน)' : '5 Cycles · 7.5 ชม.';
+        $wakeTarget = $bedStart->copy()->addMinutes(15 + $cyclesMin);
+
+        return [
+            'mode'           => 'circadian_recovery',
+            'context_label'  => $todayType === 'off' ? 'วันหยุดฟื้นฟูร่างกาย' : 'แผนเข้านอนมาตรฐาน',
+            'bedtime_window' => "{$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น.",
+            'wake_time'      => "{$wakeTarget->format('H:i')} น.",
+            'cycles_label'   => $cyclesLabel,
+            'cutoff_time'    => '23:30 น.',
+            'short_line'     => "🛏️ แผนเข้านอนคืนนี้: {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wakeTarget->format('H:i')} น. ({$cyclesLabel}; ไม่เกิน 23:30 น.)",
+            'note'           => 'รักษาวงจรการนอนคงที่เพื่อเตรียมรอบกะถัดไป',
+        ];
     }
 
     private static function evaluateWithUpcomingNightShift(
@@ -512,7 +701,7 @@ class SocShiftHealthAdvisor
         ];
     }
 
-    private static function dispatchThrottledNotification(array $alert): array
+    private static function dispatchThrottledNotification(array $alert, ?array $bedtimePlan = null): array
     {
         $channels = self::activeChannelNames();
         if ($channels === []) {
@@ -549,6 +738,7 @@ class SocShiftHealthAdvisor
             "🛡️ [SOC Health Radar] {$alert['title']}",
             "📅 กะงาน: {$shiftTitle} ({$shiftTimeLabel})",
             "💤 {$message}",
+            $bedtimePlan['short_line'] ?? null,
             ($recommended !== '' && ! str_contains($message, $recommended)) ? "✅ แนะนำ: {$recommended}" : null,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));
