@@ -273,7 +273,7 @@ class HealthDashboardController extends Controller
         $ctx = $this->buildHealthContext($this->resolvePortfolioUserId());
 
         return $this->redirectWithDiscordResult(
-            DiscordNotifier::sendHealth(self::buildLiveDiscordReport($ctx)),
+            DiscordNotifier::sendHealthEmbed(self::buildLiveDiscordEmbed($ctx)),
             __('app.admin.notifications.health_discord_report_ok')
         );
     }
@@ -289,7 +289,103 @@ class HealthDashboardController extends Controller
             ]));
     }
 
-    /** Format a live Discord summary from real Watch 7 metrics and Google Calendar shifts. */
+    /** Build a structured, cleanly spaced Discord Embed card from real Watch 7 & Calendar data. */
+    public static function buildLiveDiscordEmbed(array $ctx): array
+    {
+        $fmtShift = static function (?array $shift): string {
+            if (! $shift) {
+                return 'ยังไม่มีข้อมูลกะ';
+            }
+            $title = $shift['title'] ?? ($shift['label'] ?? 'กะทำงาน');
+            $window = SocShiftHealthAdvisor::formatShiftWindow($shift, '00:00', '23:59');
+
+            return "**{$title}** ({$window})";
+        };
+
+        $latest = $ctx['latest'] ?? null;
+        $sleepMin = (int) ($latest?->sleep_minutes ?? ($ctx['freshSleepMinutes'] ?? 0));
+        $avgSleepMin = (int) ($ctx['avgSleepMin'] ?? ($ctx['avgSleep'] ?? 0));
+        $sleepShort = $sleepMin > 15 ? round($sleepMin / 60, 1) . ' ชม.' : 'ยังไม่มีข้อมูล';
+        $avgShort = $avgSleepMin > 15 ? round($avgSleepMin / 60, 1) . ' ชม.' : '—';
+        $stepsText = $latest ? number_format((int) ($latest->steps ?? 0)) . ' ก้าว' : '—';
+        $hrVal = (int) ($latest?->resting_heart_rate ?: $latest?->heart_rate_avg ?: 0);
+        $hrText = $hrVal > 0 ? "{$hrVal} bpm" : '—';
+        $syncText = ! empty($ctx['lastSyncedAt']) ? 'ซิงก์ ' . $ctx['lastSyncedAt']->format('d/m H:i น.') : 'ยังไม่ซิงก์ Watch 7';
+
+        $upcomingNight = collect($ctx['calendarSummary']['upcoming'] ?? [])
+            ->first(fn ($s) => ($s['type'] ?? '') === 'night');
+        $shiftLines = [
+            '• **วันนี้:** ' . $fmtShift($ctx['todayShift'] ?? null),
+            '• **พรุ่งนี้:** ' . $fmtShift($ctx['tomorrowShift'] ?? null),
+        ];
+        if (is_array($upcomingNight) && ! empty($upcomingNight['start_time'])) {
+            $nightDate = Carbon::parse($upcomingNight['start_time'])->timezone('Asia/Bangkok')->format('d/m');
+            $shiftLines[] = "• **กะดึกถัดไป:** {$nightDate} — " . $fmtShift($upcomingNight);
+        }
+
+        $score = (int) ($ctx['readinessScore'] ?? 0);
+        $scoreLabel = (string) ($ctx['readinessMeta']['label'] ?? '');
+        $scoreEmoji = $score < 45 ? '🔴' : ($score < 65 ? '🟡' : '🟢');
+        $color = $score < 45 ? 0xEF4444 : ($score < 65 ? 0xF59E0B : 0x10B981);
+        $healthUrl = SocShiftHealthAdvisor::resolveHealthUrl();
+
+        $fields = [
+            [
+                'name'   => '📅 ตารางกะงาน',
+                'value'  => implode("\n", $shiftLines),
+                'inline' => false,
+            ],
+            [
+                'name'   => '💤 Watch 7',
+                'value'  => "• **นอนล่าสุด:** {$sleepShort}\n• **เฉลี่ย 3 วัน:** {$avgShort}\n• **เดิน / HR:** {$stepsText} · {$hrText}",
+                'inline' => true,
+            ],
+        ];
+
+        $bedtimePlan = is_array($ctx['bedtimePlan'] ?? null) ? $ctx['bedtimePlan'] : null;
+        if ($bedtimePlan && ! empty($bedtimePlan['bedtime_window'])) {
+            $wakeShort = preg_replace('/\s*\(.*$/u', '', (string) ($bedtimePlan['wake_time'] ?? '-'));
+            $fields[] = [
+                'name'   => '🛏️ แผนเข้านอนคืนนี้',
+                'value'  => "• **เข้านอน:** **{$bedtimePlan['bedtime_window']}**\n• **ตื่นเป้า:** **{$wakeShort}**\n• **ห้ามเกิน:** " . ($bedtimePlan['cutoff_time'] ?? '-'),
+                'inline' => true,
+            ];
+        }
+
+        foreach (SocShiftHealthAdvisor::formatLifestyleEmbedFields($ctx['lifestylePlan'] ?? null) as $field) {
+            $fields[] = $field;
+        }
+
+        $alert = $ctx['shiftFatigueAlert'] ?? null;
+        if (is_array($alert) && ! empty($alert['message'])) {
+            $rec = (string) ($alert['recommended_action'] ?? '');
+            $focusText = "⚡ **{$alert['title']}** — {$alert['message']}" . ($rec !== '' ? "\n↳ {$rec}" : '');
+        } elseif (! empty($ctx['readinessMeta']['advice'])) {
+            $focusText = (string) $ctx['readinessMeta']['advice'];
+        } elseif ($sleepMin > 15 && $sleepMin < 420) {
+            $focusText = 'คืนนี้พยายามเข้านอนให้ได้ ≥ 7 ชม. เพื่อชาร์จพลังก่อนเวรถัดไป';
+        } else {
+            $focusText = 'รักษาจังหวะการนอนและพักผ่อนให้สมดุลต่อเนื่อง';
+        }
+
+        $fields[] = [
+            'name'   => '✅ โฟกัสวันนี้',
+            'value'  => $focusText,
+            'inline' => false,
+        ];
+
+        return [
+            'title'       => '🛡️ SOC Health Radar · สรุปตารางกะ & สุขภาพ',
+            'url'         => $healthUrl,
+            'description' => "{$scoreEmoji} **Readiness {$score}/100** · {$scoreLabel}",
+            'color'       => $color,
+            'fields'      => $fields,
+            'footer'      => ['text' => "{$syncText} · กดหัวข้อด้านบนเพื่อเปิดดูกราฟเต็ม"],
+            'timestamp'   => Carbon::now('Asia/Bangkok')->toIso8601String(),
+        ];
+    }
+
+    /** Format a clean spaced plain-text summary (LINE fallback / report preview). */
     public static function buildLiveDiscordReport(array $ctx): string
     {
         $fmtShift = static function (?array $shift): string {
@@ -303,8 +399,8 @@ class HealthDashboardController extends Controller
         };
 
         $latest = $ctx['latest'] ?? null;
-        $sleepMin = (int) ($latest?->sleep_minutes ?? 0);
-        $avgSleepMin = (int) ($ctx['avgSleepMin'] ?? 0);
+        $sleepMin = (int) ($latest?->sleep_minutes ?? ($ctx['freshSleepMinutes'] ?? 0));
+        $avgSleepMin = (int) ($ctx['avgSleepMin'] ?? ($ctx['avgSleep'] ?? 0));
         $sleepText = $sleepMin > 15
             ? round($sleepMin / 60, 1) . " ชม. ({$sleepMin} นาที)"
             : 'ยังไม่มีข้อมูลนอนล่าสุด';
@@ -319,7 +415,7 @@ class HealthDashboardController extends Controller
         $nightLine = null;
         if (is_array($upcomingNight) && ! empty($upcomingNight['start_time'])) {
             $nightDate = Carbon::parse($upcomingNight['start_time'])->timezone('Asia/Bangkok')->format('d/m');
-            $nightLine = "🔮 กะดึกถัดไป: {$nightDate} — " . $fmtShift($upcomingNight);
+            $nightLine = "• กะดึกถัดไป: {$nightDate} — " . $fmtShift($upcomingNight);
         }
 
         $alert = $ctx['shiftFatigueAlert'] ?? null;
@@ -337,7 +433,7 @@ class HealthDashboardController extends Controller
 
         $score = (int) ($ctx['readinessScore'] ?? 0);
         $scoreLabel = $ctx['readinessMeta']['label'] ?? '';
-        $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
+        $healthUrl = SocShiftHealthAdvisor::resolveHealthUrl();
 
         $bedtimeLine = is_array($ctx['bedtimePlan'] ?? null)
             ? ($ctx['bedtimePlan']['short_line'] ?? null)
@@ -349,14 +445,16 @@ class HealthDashboardController extends Controller
             ? ($ctx['lifestylePlan']['exercise_line'] ?? null)
             : null;
 
-        return implode("\n", array_filter([
-            "🛡️ [SOC Health Radar] 📊 สรุปตารางกะ & สุขภาพจริง (Readiness {$score}/100 · {$scoreLabel})",
-            '📅 วันนี้: ' . $fmtShift($ctx['todayShift'] ?? null) . ' | พรุ่งนี้: ' . $fmtShift($ctx['tomorrowShift'] ?? null),
-            $nightLine,
-            "💤 Watch 7: นอนล่าสุด {$sleepText}{$avgText} · เดิน {$stepsText} · HR {$hrText} ({$syncText})",
-            $bedtimeLine,
-            $mealsLine,
-            $exerciseLine,
+        return implode("\n\n", array_filter([
+            "🛡️ **[SOC Health Radar] Readiness {$score}/100 · {$scoreLabel}**",
+            implode("\n", array_filter([
+                '📅 **ตารางกะ**',
+                '• วันนี้: ' . $fmtShift($ctx['todayShift'] ?? null),
+                '• พรุ่งนี้: ' . $fmtShift($ctx['tomorrowShift'] ?? null),
+                $nightLine,
+            ])),
+            "💤 **Watch 7:** นอนล่าสุด {$sleepText}{$avgText} · เดิน {$stepsText} · HR {$hrText} ({$syncText})",
+            implode("\n", array_filter([$bedtimeLine, $mealsLine, $exerciseLine])),
             $adviceLine,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));

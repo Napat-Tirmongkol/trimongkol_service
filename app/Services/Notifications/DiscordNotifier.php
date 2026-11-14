@@ -44,35 +44,9 @@ class DiscordNotifier
      */
     public static function send(string $text, ?string $webhookUrl = null): array
     {
-        $url = $webhookUrl ?? self::webhook();
-        if (! filled($url)) {
-            return [false, 'not_configured'];
-        }
-
-        if (! preg_match('#^https://(\w+\.)?discord(app)?\.com/api/webhooks/#', $url)) {
-            return [false, 'bad_url'];
-        }
-
-        try {
-            $res = Http::timeout(10)->post($url, [
-                'content' => mb_substr($text, 0, 1900),
-            ]);
-        } catch (\Throwable $e) {
-            report($e);
-            return [false, 'unreachable'];
-        }
-
-        if ($res->successful()) {
-            return [true, 'ok'];
-        }
-
-        $reason = match ($res->status()) {
-            401, 403, 404 => 'bad_url',
-            429 => 'rate_limited',
-            default => 'http_'.$res->status(),
-        };
-
-        return [false, $reason];
+        return self::postPayload([
+            'content' => mb_substr($text, 0, 1900),
+        ], $webhookUrl ?? self::webhook());
     }
 
     /** Fire-and-forget: send if configured, ignore the result. */
@@ -104,19 +78,7 @@ class DiscordNotifier
      */
     public static function sendEmbed(array $embed, ?string $webhookUrl = null): array
     {
-        $url = $webhookUrl ?? self::webhook();
-        if (! filled($url)) {
-            return [false, 'not_configured'];
-        }
-
-        try {
-            $res = Http::timeout(10)->post($url, ['embeds' => [$embed]]);
-        } catch (\Throwable $e) {
-            report($e);
-            return [false, 'unreachable'];
-        }
-
-        return $res->successful() ? [true, 'ok'] : [false, 'http_'.$res->status()];
+        return self::postPayload(['embeds' => [$embed]], $webhookUrl ?? self::webhook());
     }
 
     /**
@@ -129,6 +91,50 @@ class DiscordNotifier
         if (filled($url)) {
             self::sendEmbed($embed, $url);
         }
+    }
+
+    /** Send a rich embed card strictly to the dedicated SOC Health Radar Discord channel. */
+    public static function sendHealthEmbed(array $embed): array
+    {
+        return self::sendEmbed($embed, self::healthWebhook() ?? '');
+    }
+
+    /** Fire-and-forget rich embed strictly to the dedicated SOC Health Radar Discord channel. */
+    public static function notifyHealthEmbed(array $embed): void
+    {
+        if (self::healthEnabled()) {
+            self::sendHealthEmbed($embed);
+        }
+    }
+
+    private static function postPayload(array $payload, ?string $url): array
+    {
+        if (! filled($url)) {
+            return [false, 'not_configured'];
+        }
+
+        if (! preg_match('#^https://(\w+\.)?discord(app)?\.com/api/webhooks/#', $url)) {
+            return [false, 'bad_url'];
+        }
+
+        try {
+            $res = Http::timeout(10)->post($url, $payload);
+        } catch (\Throwable $e) {
+            report($e);
+            return [false, 'unreachable'];
+        }
+
+        if ($res->successful()) {
+            return [true, 'ok'];
+        }
+
+        $reason = match ($res->status()) {
+            401, 403, 404 => 'bad_url',
+            429 => 'rate_limited',
+            default => 'http_'.$res->status(),
+        };
+
+        return [false, $reason];
     }
 
     /** Translate a Discord channel error token into user-facing text. */

@@ -990,6 +990,132 @@ class SocShiftHealthAdvisor
         ];
     }
 
+    /**
+     * Format meal timing and exercise/in-shift guidance as scannable Discord Embed fields.
+     *
+     * @param array<string, mixed>|null $lifestylePlan
+     * @return list<array<string, mixed>>
+     */
+    public static function formatLifestyleEmbedFields(?array $lifestylePlan): array
+    {
+        if (! is_array($lifestylePlan) || empty($lifestylePlan['meals'])) {
+            return [];
+        }
+
+        $mealLines = [];
+        foreach ((array) $lifestylePlan['meals'] as $meal) {
+            if (! is_array($meal)) {
+                continue;
+            }
+            $time = (string) ($meal['time'] ?? '');
+            $label = (string) ($meal['label'] ?? '');
+            $advice = (string) ($meal['advice'] ?? '');
+            $mealLines[] = "• **{$time}** — {$label}" . ($advice !== '' ? "\n  ↳ {$advice}" : '');
+        }
+
+        $shiftLabel = (string) ($lifestylePlan['shift_label'] ?? 'ตามกะ');
+        $exBadge = (string) ($lifestylePlan['exercise_badge'] ?? 'Recovery');
+        $exWindow = (string) ($lifestylePlan['exercise_window'] ?? '');
+        $exMode = (string) ($lifestylePlan['exercise_mode'] ?? '');
+        $activityTip = (string) ($lifestylePlan['activity_tip'] ?? '');
+
+        $exerciseLines = array_filter([
+            "• **โหมด:** {$exBadge}",
+            $exWindow !== '' ? "• **ช่วงแนะนำ ({$exWindow}):** {$exMode}" : "• **แผน:** {$exMode}",
+            $activityTip !== '' ? "• **ระหว่างกะ:** {$activityTip}" : null,
+        ]);
+
+        return [
+            [
+                'name'   => "🍽️ เวลาทานอาหาร ({$shiftLabel})",
+                'value'  => implode("\n", $mealLines),
+                'inline' => false,
+            ],
+            [
+                'name'   => '🏃‍♂️ ออกกำลังกาย & กิจกรรมระหว่างกะ',
+                'value'  => implode("\n", $exerciseLines),
+                'inline' => false,
+            ],
+        ];
+    }
+
+    /** Resolve the canonical public dashboard URL cleanly across HTTP, CLI, and unit-test contexts. */
+    public static function resolveHealthUrl(): string
+    {
+        try {
+            if (function_exists('app') && app()->bound('url')) {
+                $raw = url('/portfolio/health');
+                if (is_string($raw) && ! str_contains($raw, 'localhost')) {
+                    return $raw;
+                }
+            }
+        } catch (\Throwable) {
+            // Unbooted unit-test container fallback
+        }
+
+        return 'https://trimongkol.com/portfolio/health';
+    }
+
+    /**
+     * Build a structured Discord Embed for automatic shift-fatigue alerts.
+     *
+     * @param array<string, mixed>      $alert
+     * @param array<string, mixed>|null $bedtimePlan
+     * @param array<string, mixed>|null $lifestylePlan
+     * @return array<string, mixed>
+     */
+    public static function buildAlertDiscordEmbed(array $alert, ?array $bedtimePlan = null, ?array $lifestylePlan = null): array
+    {
+        $shiftTitle = $alert['target_shift']['title'] ?? 'SOC Night Shift';
+        $shiftTimeLabel = self::formatShiftWindow($alert['target_shift'] ?? []);
+        $healthUrl = self::resolveHealthUrl();
+        $message = (string) ($alert['message'] ?? '');
+        $recommended = (string) ($alert['recommended_action'] ?? '');
+        $isCritical = ($alert['level'] ?? 'warning') === 'critical';
+
+        $fields = [
+            [
+                'name'   => '📅 กะงานที่แจ้งเตือน',
+                'value'  => "• **{$shiftTitle}** ({$shiftTimeLabel})",
+                'inline' => false,
+            ],
+            [
+                'name'   => '💤 สถานะการนอนล่าสุด',
+                'value'  => $message !== '' ? $message : 'ควรพักผ่อนก่อนเข้าเวรถัดไป',
+                'inline' => false,
+            ],
+        ];
+
+        if (is_array($bedtimePlan) && ! empty($bedtimePlan['bedtime_window'])) {
+            $fields[] = [
+                'name'   => '🛏️ แผนเข้านอนแนะนำ',
+                'value'  => "• **เข้านอน:** {$bedtimePlan['bedtime_window']}\n• **ตื่น:** " . ($bedtimePlan['wake_time'] ?? '-') . "\n• **ไม่เกิน:** " . ($bedtimePlan['cutoff_time'] ?? '-'),
+                'inline' => false,
+            ];
+        }
+
+        foreach (self::formatLifestyleEmbedFields($lifestylePlan) as $field) {
+            $fields[] = $field;
+        }
+
+        if ($recommended !== '' && ! str_contains($message, $recommended)) {
+            $fields[] = [
+                'name'   => '✅ คำแนะนำด่วน',
+                'value'  => $recommended,
+                'inline' => false,
+            ];
+        }
+
+        return [
+            'title'     => "🛡️ SOC Health Radar · {$alert['title']}",
+            'url'       => $healthUrl,
+            'color'     => $isCritical ? 0xEF4444 : 0xF59E0B,
+            'fields'    => $fields,
+            'footer'    => ['text' => 'SOC Health Radar · Watch 7 & Calendar Auto-Alert'],
+            'timestamp' => Carbon::now(self::TZ)->toIso8601String(),
+        ];
+    }
+
     private static function dispatchThrottledNotification(array $alert, ?array $bedtimePlan = null, ?array $lifestylePlan = null): array
     {
         $channels = self::activeChannelNames();
@@ -1020,23 +1146,22 @@ class SocShiftHealthAdvisor
 
         $shiftTitle = $alert['target_shift']['title'] ?? 'SOC Night Shift';
         $shiftTimeLabel = self::formatShiftWindow($alert['target_shift'] ?? []);
-        $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
+        $healthUrl = self::resolveHealthUrl();
         $message = (string) ($alert['message'] ?? '');
         $recommended = (string) ($alert['recommended_action'] ?? '');
-        $text = implode("\n", array_filter([
-            "🛡️ [SOC Health Radar] {$alert['title']}",
-            "📅 กะงาน: {$shiftTitle} ({$shiftTimeLabel})",
-            "💤 {$message}",
+        $text = implode("\n\n", array_filter([
+            "🛡️ **[SOC Health Radar] {$alert['title']}**",
+            "📅 **กะงาน:** {$shiftTitle} ({$shiftTimeLabel})\n💤 {$message}",
             $bedtimePlan['short_line'] ?? null,
             $lifestylePlan['meals_line'] ?? null,
             $lifestylePlan['exercise_line'] ?? null,
-            ($recommended !== '' && ! str_contains($message, $recommended)) ? "✅ แนะนำ: {$recommended}" : null,
+            ($recommended !== '' && ! str_contains($message, $recommended)) ? "✅ **แนะนำ:** {$recommended}" : null,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));
 
         try {
             LineNotifier::notify($text);
-            DiscordNotifier::notifyHealth($text);
+            DiscordNotifier::notifyHealthEmbed(self::buildAlertDiscordEmbed($alert, $bedtimePlan, $lifestylePlan));
             self::writeJsonStorage(self::ALERT_DISPATCH_FILE, [
                 'hash'      => $dedupeHash,
                 'shift_key' => $shiftKey,

@@ -360,5 +360,24 @@ class SocIntelligenceHubTest extends TestCase
         $this->assertSame('off', $offPlan['shift_type']);
         $this->assertStringContainsString('Active Recovery', $offPlan['exercise_badge']);
         $this->assertStringContainsString('18:00–19:00', $offPlan['meals_line']);
+
+        $fields = SocShiftHealthAdvisor::formatLifestyleEmbedFields($fatiguedMorning);
+        $this->assertCount(2, $fields);
+        $this->assertStringContainsString('**07:00–07:30 น.**', $fields[0]['value']);
+        $this->assertStringContainsString('**ระหว่างกะ:**', $fields[1]['value']);
+
+        $alertEmbed = SocShiftHealthAdvisor::buildAlertDiscordEmbed(
+            [
+                'title'              => 'เตือนนอนน้อยก่อนเข้ากะดึก',
+                'level'              => 'critical',
+                'message'            => 'นอนได้ 4.5 ชม.',
+                'recommended_action' => 'งีบ 90 นาทีก่อนเข้าเวร',
+                'target_shift'       => $nightShiftSummary['today_shift'],
+            ],
+            ['bedtime_window' => '17:00–18:30 น.', 'wake_time' => '18:30 น.', 'cutoff_time' => '18:30 น.'],
+            $nightPlan
+        );
+        $this->assertSame(0xEF4444, $alertEmbed['color']);
+        $this->assertTrue(count($alertEmbed['fields']) >= 5);
     }
 }
