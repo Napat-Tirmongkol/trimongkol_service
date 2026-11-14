@@ -32,8 +32,12 @@ class HealthDashboardController extends Controller
 
     public function index(): View
     {
-        $userId = $this->resolvePortfolioUserId();
+        return view('portfolio.health', $this->buildHealthContext($this->resolvePortfolioUserId()));
+    }
 
+    /** Assemble dashboard health, readiness, and SOC shift radar context for a user. */
+    private function buildHealthContext(int $userId): array
+    {
         $metrics = collect();
         if (Schema::hasTable('portfolio_health_metrics')) {
             $metrics = HealthMetric::query()
@@ -194,7 +198,7 @@ class HealthDashboardController extends Controller
             : null;
         $lastSyncedAtRelative = $lastSyncedAt?->copy()->locale('th')->diffForHumans();
 
-        return view('portfolio.health', compact(
+        return compact(
             'latest',
             'recordsDesc',
             'totalDays',
@@ -224,7 +228,7 @@ class HealthDashboardController extends Controller
             'healthDiscordWebhook',
             'lastSyncedAt',
             'lastSyncedAtRelative'
-        ));
+        );
     }
 
     /** Save Folk's personal Health/Shift Discord webhook URL in Portfolio settings. */
@@ -245,14 +249,94 @@ class HealthDashboardController extends Controller
     /** Send a live test ping to Folk's personal Health/Shift Discord webhook. */
     public function testDiscord(): RedirectResponse
     {
-        [$ok, $message] = DiscordNotifier::sendHealth(__('app.admin.notifications.health_discord_test_message', [
-            'app' => config('app.name'),
-        ]));
+        return $this->redirectWithDiscordResult(
+            DiscordNotifier::sendHealth(__('app.admin.notifications.health_discord_test_message', [
+                'app' => config('app.name'),
+            ])),
+            __('app.admin.notifications.discord_test_ok')
+        );
+    }
+
+    /** Refresh Google Calendar if connected and send a real live SOC shift & health summary to Discord. */
+    public function sendReport(): RedirectResponse
+    {
+        GoogleCalendarController::refreshIfConnected();
+        $ctx = $this->buildHealthContext($this->resolvePortfolioUserId());
+
+        return $this->redirectWithDiscordResult(
+            DiscordNotifier::sendHealth(self::buildLiveDiscordReport($ctx)),
+            __('app.admin.notifications.health_discord_report_ok')
+        );
+    }
+
+    private function redirectWithDiscordResult(array $result, string $successMessage): RedirectResponse
+    {
+        [$ok, $message] = $result;
 
         return $ok
-            ? back()->with('status', __('app.admin.notifications.discord_test_ok'))
+            ? back()->with('status', $successMessage)
             : back()->with('error', __('app.admin.notifications.discord_test_fail', [
                 'error' => DiscordNotifier::translateError($message),
             ]));
+    }
+
+    /** Format a live Discord summary from real Watch 7 metrics and Google Calendar shifts. */
+    public static function buildLiveDiscordReport(array $ctx): string
+    {
+        $fmtShift = static function (?array $shift): string {
+            if (! $shift) {
+                return 'ยังไม่มีข้อมูลกะ';
+            }
+            $title = $shift['title'] ?? ($shift['label'] ?? 'กะทำงาน');
+            $window = SocShiftHealthAdvisor::formatShiftWindow($shift, '00:00', '23:59');
+
+            return "{$title} ({$window})";
+        };
+
+        $latest = $ctx['latest'] ?? null;
+        $sleepMin = (int) ($latest?->sleep_minutes ?? 0);
+        $avgSleepMin = (int) ($ctx['avgSleepMin'] ?? 0);
+        $sleepText = $sleepMin > 15
+            ? round($sleepMin / 60, 1) . " ชม. ({$sleepMin} นาที)"
+            : 'ยังไม่มีข้อมูลนอนล่าสุด';
+        $avgText = $avgSleepMin > 15 ? ' · เฉลี่ยรวม ' . round($avgSleepMin / 60, 1) . ' ชม.' : '';
+        $stepsText = $latest ? number_format((int) ($latest->steps ?? 0)) . ' ก้าว' : '—';
+        $hrVal = (int) ($latest?->resting_heart_rate ?: $latest?->heart_rate_avg ?: 0);
+        $hrText = $hrVal > 0 ? "{$hrVal} bpm" : '—';
+        $syncText = ! empty($ctx['lastSyncedAt']) ? 'ซิงก์ ' . $ctx['lastSyncedAt']->format('d/m H:i น.') : 'ยังไม่ซิงก์ Watch 7';
+
+        $upcomingNight = collect($ctx['calendarSummary']['upcoming'] ?? [])
+            ->first(fn ($s) => ($s['type'] ?? '') === 'night');
+        $nightLine = null;
+        if (is_array($upcomingNight) && ! empty($upcomingNight['start_time'])) {
+            $nightDate = Carbon::parse($upcomingNight['start_time'])->timezone('Asia/Bangkok')->format('d/m');
+            $nightLine = "🔮 กะดึกถัดไป: {$nightDate} — " . $fmtShift($upcomingNight);
+        }
+
+        $alert = $ctx['shiftFatigueAlert'] ?? null;
+        if (is_array($alert) && ! empty($alert['message'])) {
+            $rec = (string) ($alert['recommended_action'] ?? '');
+            $adviceLine = "⚡ {$alert['title']} — {$alert['message']}";
+            if ($rec !== '' && ! str_contains($adviceLine, $rec)) {
+                $adviceLine .= "\n✅ แนะนำ: {$rec}";
+            }
+        } elseif ($sleepMin > 15 && $sleepMin < 420) {
+            $adviceLine = '✅ แนะนำ: คืนนี้พยายามเข้านอนให้ได้ ≥ 7 ชม. เพื่อชาร์จพลังก่อนเวรถัดไป';
+        } else {
+            $adviceLine = '✅ สถานะปกติ: รักษาจังหวะการนอนและพักผ่อนให้สมดุลต่อเนื่อง';
+        }
+
+        $score = (int) ($ctx['readinessScore'] ?? 0);
+        $scoreLabel = $ctx['readinessMeta']['label'] ?? '';
+        $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
+
+        return implode("\n", array_filter([
+            "🛡️ [SOC Health Radar] 📊 สรุปตารางกะ & สุขภาพจริง (Readiness {$score}/100 · {$scoreLabel})",
+            '📅 วันนี้: ' . $fmtShift($ctx['todayShift'] ?? null) . ' | พรุ่งนี้: ' . $fmtShift($ctx['tomorrowShift'] ?? null),
+            $nightLine,
+            "💤 Watch 7: นอนล่าสุด {$sleepText}{$avgText} · เดิน {$stepsText} · HR {$hrText} ({$syncText})",
+            $adviceLine,
+            "🔗 ดูรายละเอียด: {$healthUrl}",
+        ]));
     }
 }

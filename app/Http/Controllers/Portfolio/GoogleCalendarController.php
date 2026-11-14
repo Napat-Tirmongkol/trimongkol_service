@@ -110,6 +110,29 @@ class GoogleCalendarController extends Controller
         }
     }
 
+    /** Refresh cached shifts quietly when an OAuth token exists (non-destructive if empty/failed). */
+    public static function refreshIfConnected(): bool
+    {
+        $instance = new self();
+        $token = $instance->getValidToken();
+        if (! $token) {
+            return false;
+        }
+
+        try {
+            $shifts = $instance->fetchUpcomingEvents($token['access_token']);
+            if ($shifts !== []) {
+                $instance->saveShifts($shifts);
+
+                return true;
+            }
+        } catch (Throwable $e) {
+            Log::warning('Silent Google Calendar refresh skipped: ' . $e->getMessage());
+        }
+
+        return false;
+    }
+
     public function storeEvent(Request $request): RedirectResponse|JsonResponse
     {
         $token = $this->getValidToken();

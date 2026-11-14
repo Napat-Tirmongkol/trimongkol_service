@@ -216,6 +216,16 @@ class SocShiftHealthAdvisor
         return $channels;
     }
 
+    /** Format a shift's display time range consistently without duplicating all-day guards. */
+    public static function formatShiftWindow(array $shift, string $defaultStart = '23:00', string $defaultEnd = '07:00'): string
+    {
+        $startFmt = (string) ($shift['start_formatted'] ?? $defaultStart);
+        $endFmt = (string) ($shift['end_formatted'] ?? $defaultEnd);
+        $isAllDay = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($shift['is_all_day']);
+
+        return $isAllDay ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
+    }
+
     private static function evaluateWithUpcomingNightShift(
         array $nightShift,
         ?int $recentSleep,
@@ -223,15 +233,12 @@ class SocShiftHealthAdvisor
         ?int $hrDelta,
         array $sleepSummary
     ): array {
-        $startFmt = $nightShift['start_formatted'] ?? '23:00';
-        $endFmt = $nightShift['end_formatted'] ?? '07:00';
         $hoursToShift = $nightShift['hours_to_start'] ?? 0.0;
         $whenText = $nightShift['when_label'] ?? 'คืนนี้';
         $sleepHoursText = $recentSleep !== null ? self::formatHours($recentSleep) : null;
         $avgText = $avg3dSleep !== null ? self::formatHours($avg3dSleep) : null;
         $countdownText = $hoursToShift > 0.5 ? ' (อีก ~' . self::formatHourDecimal($hoursToShift) . ' ชม.)' : '';
-        $isAllDayWindow = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($nightShift['is_all_day']);
-        $windowHoursLabel = $isAllDayWindow ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
+        $windowHoursLabel = self::formatShiftWindow($nightShift);
         $shiftWindowText = "{$whenText}มีเวรดึก ({$windowHoursLabel}){$countdownText}";
 
         if ($recentSleep === null) {
@@ -534,10 +541,7 @@ class SocShiftHealthAdvisor
         }
 
         $shiftTitle = $alert['target_shift']['title'] ?? 'SOC Night Shift';
-        $startFmt = (string) ($alert['target_shift']['start_formatted'] ?? '23:00');
-        $endFmt = (string) ($alert['target_shift']['end_formatted'] ?? '07:00');
-        $isAllDay = $startFmt === 'ทั้งวัน' || $endFmt === 'ทั้งวัน' || ! empty($alert['target_shift']['is_all_day']);
-        $shiftTimeLabel = $isAllDay ? 'ตลอดวัน' : "{$startFmt}–{$endFmt} น.";
+        $shiftTimeLabel = self::formatShiftWindow($alert['target_shift'] ?? []);
         $healthUrl = function_exists('url') ? url('/portfolio/health') : 'https://trimongkol.com/portfolio/health';
         $message = (string) ($alert['message'] ?? '');
         $recommended = (string) ($alert['recommended_action'] ?? '');

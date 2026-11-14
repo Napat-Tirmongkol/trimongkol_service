@@ -275,6 +275,7 @@ Route::prefix('portfolio')->name('portfolio.')->group(function () {
         Route::get('/health', [PortfolioHealthDashboardController::class, 'index'])->name('health.index');
         Route::post('/health/discord', [PortfolioHealthDashboardController::class, 'updateDiscord'])->name('health.discord.update');
         Route::post('/health/discord/test', [PortfolioHealthDashboardController::class, 'testDiscord'])->name('health.discord.test');
+        Route::post('/health/discord/report', [PortfolioHealthDashboardController::class, 'sendReport'])->name('health.discord.report');
     });
 
     // Health Connect Webhook (Machine-to-Machine API, secured by Bearer Token)

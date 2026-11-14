@@ -351,6 +351,9 @@ return [
             'health_discord_test' => 'Send test Health Discord',
             'health_discord_test_hint' => 'Sends a test message to the dedicated SOC Health Radar Discord channel.',
             'health_discord_test_message' => 'Test shift & health notification from :app — isolated from payment alerts ✅',
+            'health_discord_report' => 'Send live shift & health summary',
+            'health_discord_report_hint' => 'Pulls your latest calendar shift & Watch 7 stats and sends a live SOC Health Radar report.',
+            'health_discord_report_ok' => 'Live shift & health summary sent to Discord',
         ],
 
         'products' => [

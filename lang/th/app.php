@@ -351,6 +351,9 @@ return [
             'health_discord_test' => 'ทดสอบส่ง Health Discord',
             'health_discord_test_hint' => 'ส่งข้อความทดสอบเข้าห้อง Discord ของ SOC Health Radar',
             'health_discord_test_message' => 'ทดสอบแจ้งเตือนตารางกะ & สุขภาพจาก :app — แยกช่องจากบอทแจ้งเงินเข้าเรียบร้อย ✅',
+            'health_discord_report' => 'ส่งสรุปตารางกะ & สุขภาพจริงเข้า Discord',
+            'health_discord_report_hint' => 'ดึงปฏิทิน + Watch 7 ล่าสุดส่งรายงาน SOC Health Radar เข้า Discord ทันที',
+            'health_discord_report_ok' => 'ส่งสรุปตารางกะ & สุขภาพจริงเข้า Discord แล้ว',
         ],
 
         'products' => [
