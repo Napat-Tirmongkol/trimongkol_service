@@ -228,13 +228,13 @@
                             </span>
                         @endif
                         @if (!empty($activeAlertChannels))
-                            <span class="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300 border border-sky-500/30 font-mono">
-                                🔔 AUTO-ALERT: {{ implode(' + ', $activeAlertChannels) }}
-                            </span>
+                            <a href="#health-discord-settings" class="rounded bg-sky-500/15 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-bold text-sky-300 border border-sky-500/30 font-mono transition">
+                                🔔 AUTO-ALERT: {{ implode(' + ', $activeAlertChannels) }} · ตั้งค่า
+                            </a>
                         @else
-                            <span class="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 border border-slate-700 font-mono">
-                                📡 WEBHOOK ALERT READY
-                            </span>
+                            <a href="#health-discord-settings" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-sky-300 border border-slate-700 font-mono transition">
+                                ⚙️ ตั้งค่า Discord Alert
+                            </a>
                         @endif
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
@@ -449,6 +449,55 @@
                 </div>
             </div>
         @endif
+
+        {{-- Personal Health & Shift Discord Webhook Settings (isolated from Admin work Spidey Bot) --}}
+        <div id="health-discord-settings" class="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-950 p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white">🔔 {{ __('app.admin.notifications.health_discord_heading') }}</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Webhook ส่วนตัวสำหรับแจ้งเตือนกะดึก / ความล้าจาก Watch 7 — แยกขาดจากบอทฝั่งงาน (Spidey Bot) ในหน้าแอดมิน</p>
+                </div>
+                @if (!empty($healthDiscordWebhook))
+                    <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300 shrink-0">● เชื่อมต่อ Discord ส่วนตัวแล้ว</span>
+                @else
+                    <span class="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 shrink-0">○ ยังไม่ได้ตั้งค่า Webhook ส่วนตัว</span>
+                @endif
+            </div>
+
+            <form method="POST" action="{{ route('portfolio.health.discord.update') }}" class="space-y-3">
+                @csrf
+                <div>
+                    <label for="health_discord_webhook" class="block text-xs font-semibold text-slate-300 mb-1.5">
+                        {{ __('app.admin.notifications.health_discord_webhook') }}
+                    </label>
+                    <input type="url" name="health_discord_webhook" id="health_discord_webhook"
+                           value="{{ old('health_discord_webhook', $healthDiscordWebhook ?? '') }}"
+                           placeholder="https://discord.com/api/webhooks/…"
+                           class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs sm:text-sm text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
+                    @if (isset($errors) && $errors->has('health_discord_webhook'))
+                        <p class="mt-1 text-xs text-rose-400">{{ $errors->first('health_discord_webhook') }}</p>
+                    @endif
+                    <p class="mt-1 text-[11px] text-slate-400">{{ __('app.admin.notifications.health_discord_hint') }}</p>
+                </div>
+                <button type="submit"
+                        class="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 px-4 py-2 text-xs font-bold text-white transition">
+                    <span>💾</span>
+                    <span>{{ __('app.admin.notifications.health_discord_save') }}</span>
+                </button>
+            </form>
+
+            <div class="flex flex-wrap items-center gap-3 border-t border-slate-800 pt-3">
+                <form method="POST" action="{{ route('portfolio.health.discord.test') }}">
+                    @csrf
+                    <button type="submit"
+                            class="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-4 py-2 text-xs font-bold text-sky-300 transition">
+                        <span>🧪</span>
+                        <span>{{ __('app.admin.notifications.health_discord_test') }}</span>
+                    </button>
+                </form>
+                <span class="text-xs text-slate-400">{{ __('app.admin.notifications.health_discord_test_hint') }}</span>
+            </div>
+        </div>
 
     </div>
 

@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Portfolio;
 
 use App\Http\Controllers\Controller;
 use App\Models\Portfolio\HealthMetric;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\Notifications\DiscordNotifier;
 use App\Services\Portfolio\SocShiftHealthAdvisor;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -148,6 +150,7 @@ class HealthDashboardController extends Controller
         $shiftFatigueAlert = $shiftEval['alert'] ?? null;
         $shiftAlertSnapshot = SocShiftHealthAdvisor::getLatestSnapshot();
         $activeAlertChannels = SocShiftHealthAdvisor::activeChannelNames();
+        $healthDiscordWebhook = DiscordNotifier::healthWebhook();
 
         $readinessScore = (int) max(25, min(99, $sleepScore + $recoveryScore + $activityScore + $shiftScore));
 
@@ -218,8 +221,38 @@ class HealthDashboardController extends Controller
             'shiftFatigueAlert',
             'shiftAlertSnapshot',
             'activeAlertChannels',
+            'healthDiscordWebhook',
             'lastSyncedAt',
             'lastSyncedAtRelative'
         ));
+    }
+
+    /** Save Folk's personal Health/Shift Discord webhook URL in Portfolio settings. */
+    public function updateDiscord(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'health_discord_webhook' => ['nullable', 'url', 'max:300'],
+        ]);
+
+        Setting::updateOrCreate(
+            ['key' => 'health.discord_webhook'],
+            ['value' => trim($data['health_discord_webhook'] ?? '')]
+        );
+
+        return back()->with('status', __('app.admin.notifications.health_discord_saved'));
+    }
+
+    /** Send a live test ping to Folk's personal Health/Shift Discord webhook. */
+    public function testDiscord(): RedirectResponse
+    {
+        [$ok, $message] = DiscordNotifier::sendHealth(__('app.admin.notifications.health_discord_test_message', [
+            'app' => config('app.name'),
+        ]));
+
+        return $ok
+            ? back()->with('status', __('app.admin.notifications.discord_test_ok'))
+            : back()->with('error', __('app.admin.notifications.discord_test_fail', [
+                'error' => DiscordNotifier::translateError($message),
+            ]));
     }
 }

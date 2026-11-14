@@ -40,6 +40,11 @@
                             <span class="text-sm">🕹️</span>
                             ห้อง AI Room 8-Bit
                         </a>
+                        <a href="{{ route('portfolio.health.index') }}#health-discord-settings"
+                           class="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 px-3.5 py-2 text-xs font-bold text-white transition">
+                            <span>🔔</span>
+                            สุขภาพ &amp; Discord Alert
+                        </a>
                     </div>
                 </div>
 

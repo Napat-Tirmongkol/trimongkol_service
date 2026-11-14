@@ -130,4 +130,13 @@ class DiscordNotifier
             self::sendEmbed($embed, $url);
         }
     }
+
+    /** Translate a Discord channel error token into user-facing text. */
+    public static function translateError(string $token): string
+    {
+        $key = "app.admin.notifications.discord_err_{$token}";
+        $translated = __($key);
+
+        return $translated !== $key ? $translated : $token;
+    }
 }
