@@ -342,6 +342,15 @@ return [
             'discord_err_bad_url' => 'Webhook URL ไม่ถูกต้อง หรือถูกลบไปแล้ว',
             'discord_err_rate_limited' => 'ส่งบ่อยเกินไป กรุณารอสักครู่',
             'discord_err_unreachable' => 'เชื่อมต่อ Discord ไม่ได้ — ตรวจอินเทอร์เน็ตของเซิร์ฟเวอร์',
+            'health_discord_heading' => 'Discord — แจ้งเตือนสุขภาพ & ตารางกะ (SOC Health Radar)',
+            'health_discord_desc' => 'Webhook แยกสำหรับแจ้งเตือนกะดึก / ความล้าจากหน้า Health Cockpit (ไม่ปนกับบอทแจ้งเงินเข้าด้านบน)',
+            'health_discord_webhook' => 'Health Discord Webhook URL',
+            'health_discord_hint' => 'วาง Webhook URL ของห้อง Discord ที่ใช้แจ้งเตือนตารางกะ & สุขภาพโดยเฉพาะ (เว้นว่างไว้หากต้องการส่งแค่ LINE)',
+            'health_discord_save' => 'บันทึก Health Discord Webhook',
+            'health_discord_saved' => 'บันทึก Health Discord Webhook แล้ว',
+            'health_discord_test' => 'ทดสอบส่ง Health Discord',
+            'health_discord_test_hint' => 'ส่งข้อความทดสอบเข้าห้อง Discord ของ SOC Health Radar',
+            'health_discord_test_message' => 'ทดสอบแจ้งเตือนตารางกะ & สุขภาพจาก :app — แยกช่องจากบอทแจ้งเงินเข้าเรียบร้อย ✅',
         ],
 
         'products' => [

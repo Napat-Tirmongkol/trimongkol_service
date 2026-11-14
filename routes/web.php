@@ -501,6 +501,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::post('/notifications/line-clear-captured', [AdminNotificationController::class, 'clearLineCaptured'])->name('notifications.line-clear-captured');
             Route::post('/notifications/discord', [AdminNotificationController::class, 'updateDiscord'])->name('notifications.discord');
             Route::post('/notifications/discord-test', [AdminNotificationController::class, 'testDiscord'])->name('notifications.discord-test');
+            Route::post('/notifications/health-discord', [AdminNotificationController::class, 'updateHealthDiscord'])->name('notifications.health-discord');
+            Route::post('/notifications/health-discord-test', [AdminNotificationController::class, 'testHealthDiscord'])->name('notifications.health-discord-test');
         });
 
         Route::middleware('can:system.manage')->group(function () {

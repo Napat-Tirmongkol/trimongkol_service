@@ -6,7 +6,6 @@ use App\Http\Controllers\Portfolio\GoogleCalendarController;
 use App\Models\Portfolio\HealthMetric;
 use App\Services\Notifications\DiscordNotifier;
 use App\Services\Notifications\LineNotifier;
-use App\Services\Notifications\Notifier;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -189,11 +188,11 @@ class SocShiftHealthAdvisor
         return is_array($decoded) ? $decoded : null;
     }
 
-    /** Whether at least one outbound push channel (LINE or Discord) is active on the platform. */
+    /** Whether at least one outbound push channel (LINE or dedicated Health Discord) is active. */
     public static function hasOutboundChannels(): bool
     {
         try {
-            return Notifier::enabled();
+            return LineNotifier::enabled() || DiscordNotifier::healthEnabled();
         } catch (\Throwable) {
             return false;
         }
@@ -207,7 +206,7 @@ class SocShiftHealthAdvisor
             if (LineNotifier::enabled()) {
                 $channels[] = 'LINE';
             }
-            if (DiscordNotifier::enabled()) {
+            if (DiscordNotifier::healthEnabled()) {
                 $channels[] = 'Discord';
             }
         } catch (\Throwable) {
@@ -551,7 +550,8 @@ class SocShiftHealthAdvisor
         ]));
 
         try {
-            Notifier::send($text);
+            LineNotifier::notify($text);
+            DiscordNotifier::notifyHealth($text);
             self::writeJsonStorage(self::ALERT_DISPATCH_FILE, [
                 'hash'      => $dedupeHash,
                 'shift_key' => $shiftKey,

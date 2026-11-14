@@ -342,6 +342,15 @@ return [
             'discord_err_bad_url' => 'Invalid webhook URL, or it has been deleted.',
             'discord_err_rate_limited' => 'Too many requests — please wait a moment.',
             'discord_err_unreachable' => "Couldn't reach Discord — check the server's internet.",
+            'health_discord_heading' => 'Discord — Shift & Health Alerts (SOC Health Radar)',
+            'health_discord_desc' => 'Dedicated webhook for night-shift and recovery alerts from the Health Cockpit (kept separate from billing/payment notifications above).',
+            'health_discord_webhook' => 'Health Discord Webhook URL',
+            'health_discord_hint' => 'Paste the Discord webhook URL dedicated to shift and health alerts (leave blank to keep alerts LINE-only).',
+            'health_discord_save' => 'Save Health Discord Webhook',
+            'health_discord_saved' => 'Health Discord webhook settings saved',
+            'health_discord_test' => 'Send test Health Discord',
+            'health_discord_test_hint' => 'Sends a test message to the dedicated SOC Health Radar Discord channel.',
+            'health_discord_test_message' => 'Test shift & health notification from :app — isolated from payment alerts ✅',
         ],
 
         'products' => [

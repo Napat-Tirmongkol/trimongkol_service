@@ -27,13 +27,24 @@ class DiscordNotifier
         return setting('discord.webhook') ?: config('services.discord.webhook');
     }
 
+    public static function healthEnabled(): bool
+    {
+        return filled(self::healthWebhook());
+    }
+
+    /** Dedicated webhook for /portfolio/health shift alerts so Spidey Bot stays payment-only. */
+    public static function healthWebhook(): ?string
+    {
+        return setting('health.discord_webhook') ?: config('services.health_discord.webhook');
+    }
+
     /**
      * Post a plain-text message. Returns [ok, message] for the admin test
-     * button. Never throws.
+     * button. Never throws. Pass $webhookUrl to target a dedicated channel.
      */
-    public static function send(string $text): array
+    public static function send(string $text, ?string $webhookUrl = null): array
     {
-        $url = self::webhook();
+        $url = $webhookUrl ?? self::webhook();
         if (! filled($url)) {
             return [false, 'not_configured'];
         }
@@ -65,10 +76,25 @@ class DiscordNotifier
     }
 
     /** Fire-and-forget: send if configured, ignore the result. */
-    public static function notify(string $text): void
+    public static function notify(string $text, ?string $webhookUrl = null): void
     {
-        if (self::enabled()) {
-            self::send($text);
+        $url = $webhookUrl ?? self::webhook();
+        if (filled($url)) {
+            self::send($text, $url);
+        }
+    }
+
+    /** Send strictly to the dedicated SOC Health Radar Discord channel (never falls back to global webhook). */
+    public static function sendHealth(string $text): array
+    {
+        return self::send($text, self::healthWebhook() ?? '');
+    }
+
+    /** Fire-and-forget strictly to the dedicated SOC Health Radar Discord channel. */
+    public static function notifyHealth(string $text): void
+    {
+        if (self::healthEnabled()) {
+            self::sendHealth($text);
         }
     }
 

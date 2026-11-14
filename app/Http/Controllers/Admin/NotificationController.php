@@ -23,6 +23,7 @@ class NotificationController extends Controller
             'lineTarget' => setting('line.target_id'),
             'lineTokenSet' => filled(setting('line.channel_token')) || filled(config('services.line.channel_token')),
             'discordWebhook' => setting('discord.webhook') ?: config('services.discord.webhook'),
+            'healthDiscordWebhook' => DiscordNotifier::healthWebhook(),
         ]);
     }
 
@@ -61,22 +62,64 @@ class NotificationController extends Controller
 
     public function updateDiscord(Request $request)
     {
-        $data = $request->validate([
-            'discord_webhook' => 'nullable|string|max:300',
-        ]);
-
-        Setting::updateOrCreate(['key' => 'discord.webhook'], ['value' => trim($data['discord_webhook'] ?? '')]);
-
-        AuditLog::record('notifications.discord.settings', null, 'Discord notify settings updated');
-
-        return back()->with('status', __('app.admin.notifications.discord_saved'));
+        return $this->saveDiscordWebhookSetting(
+            $request,
+            'discord_webhook',
+            'discord.webhook',
+            'notifications.discord.settings',
+            'Discord notify settings updated',
+            __('app.admin.notifications.discord_saved')
+        );
     }
 
     public function testDiscord()
     {
-        [$ok, $message] = DiscordNotifier::send(__('app.admin.notifications.discord_test_message', [
-            'app' => config('app.name'),
-        ]));
+        return $this->renderDiscordTestResult(
+            DiscordNotifier::send(__('app.admin.notifications.discord_test_message', ['app' => config('app.name')]))
+        );
+    }
+
+    public function updateHealthDiscord(Request $request)
+    {
+        return $this->saveDiscordWebhookSetting(
+            $request,
+            'health_discord_webhook',
+            'health.discord_webhook',
+            'notifications.health_discord.settings',
+            'Health Discord notify settings updated',
+            __('app.admin.notifications.health_discord_saved')
+        );
+    }
+
+    public function testHealthDiscord()
+    {
+        return $this->renderDiscordTestResult(
+            DiscordNotifier::sendHealth(__('app.admin.notifications.health_discord_test_message', ['app' => config('app.name')]))
+        );
+    }
+
+    private function saveDiscordWebhookSetting(
+        Request $request,
+        string $inputField,
+        string $settingKey,
+        string $auditEvent,
+        string $auditDesc,
+        string $successMessage
+    ) {
+        $data = $request->validate([
+            $inputField => 'nullable|string|max:300',
+        ]);
+
+        Setting::updateOrCreate(['key' => $settingKey], ['value' => trim($data[$inputField] ?? '')]);
+
+        AuditLog::record($auditEvent, null, $auditDesc);
+
+        return back()->with('status', $successMessage);
+    }
+
+    private function renderDiscordTestResult(array $result)
+    {
+        [$ok, $message] = $result;
 
         return $ok
             ? back()->with('status', __('app.admin.notifications.discord_test_ok'))
