@@ -306,4 +306,59 @@ class SocIntelligenceHubTest extends TestCase
         $this->assertSame('post_night', $planPostNight['mode']);
         $this->assertSame('09:00–09:30 น.', $planPostNight['bedtime_window']);
     }
+
+    public function test_lifestyle_plan_tailors_meals_and_exercise_for_day_night_and_off_shifts(): void
+    {
+        $nowMorning = Carbon::parse('2026-11-14 10:30:00', 'Asia/Bangkok');
+        $morningShiftSummary = [
+            'today_shift' => [
+                'title'           => 'แทนพี่เบลกะเช้า',
+                'type'            => 'morning',
+                'is_all_day'      => false,
+                'start_time'      => '2026-11-14T08:00:00+07:00',
+                'end_time'        => '2026-11-14T20:00:00+07:00',
+                'start_formatted' => '08:00',
+                'end_formatted'   => '20:00',
+            ],
+        ];
+        $fatiguedSleep = ['fresh_sleep_minutes' => 367, 'avg_3d_sleep_minutes' => 282];
+        $restedSleep = ['fresh_sleep_minutes' => 450, 'avg_3d_sleep_minutes' => 440];
+
+        $fatiguedMorning = SocShiftHealthAdvisor::buildDailyLifestylePlan($morningShiftSummary, $fatiguedSleep, 3200, 58, $nowMorning);
+        $this->assertSame('morning', $fatiguedMorning['shift_type']);
+        $this->assertTrue($fatiguedMorning['is_fatigued']);
+        $this->assertCount(3, $fatiguedMorning['meals']);
+        $this->assertStringContainsString('07:00–07:30', $fatiguedMorning['meals_line']);
+        $this->assertStringContainsString('20:15–20:45', $fatiguedMorning['meals_line']);
+        $this->assertStringContainsString('งดกาแฟหลัง 14:00', $fatiguedMorning['meals_line']);
+        $this->assertStringContainsString('Recovery', $fatiguedMorning['exercise_badge']);
+        $this->assertStringContainsString('3,200 ก้าว', $fatiguedMorning['activity_tip']);
+
+        $restedMorning = SocShiftHealthAdvisor::buildDailyLifestylePlan($morningShiftSummary, $restedSleep, 8200, 82, $nowMorning);
+        $this->assertFalse($restedMorning['is_fatigued']);
+        $this->assertStringContainsString('15–20 นาที', $restedMorning['exercise_badge']);
+        $this->assertStringContainsString('8,200 ก้าว', $restedMorning['activity_tip']);
+
+        $nightShiftSummary = [
+            'today_shift' => [
+                'title'           => 'กะดึก SOC',
+                'type'            => 'night',
+                'is_all_day'      => false,
+                'start_time'      => '2026-11-18T20:00:00+07:00',
+                'end_time'        => '2026-11-19T08:00:00+07:00',
+                'start_formatted' => '20:00',
+                'end_formatted'   => '08:00',
+            ],
+        ];
+        $nightPlan = SocShiftHealthAdvisor::buildDailyLifestylePlan($nightShiftSummary, $restedSleep, 5000, 74, $nowMorning);
+        $this->assertSame('night', $nightPlan['shift_type']);
+        $this->assertStringContainsString('18:30–19:15', $nightPlan['meals_line']);
+        $this->assertStringContainsString('งดกาแฟหลัง 02:00', $nightPlan['meals_line']);
+        $this->assertStringContainsString('08:15–08:45', $nightPlan['meals_line']);
+
+        $offPlan = SocShiftHealthAdvisor::buildDailyLifestylePlan(['today_shift' => null], $fatiguedSleep, 2500, 60, $nowMorning);
+        $this->assertSame('off', $offPlan['shift_type']);
+        $this->assertStringContainsString('Active Recovery', $offPlan['exercise_badge']);
+        $this->assertStringContainsString('18:00–19:00', $offPlan['meals_line']);
+    }
 }

@@ -474,6 +474,61 @@
             </div>
         @endif
 
+        @if (!empty($lifestylePlan))
+            <div id="health-lifestyle-plan" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {{-- Meal Timing Card --}}
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <h3 class="text-sm font-bold text-white">🍽️ เวลาทานอาหารตามกะงาน</h3>
+                        <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 shrink-0">
+                            {{ $lifestylePlan['shift_label'] ?? 'ประจำวัน' }}
+                        </span>
+                    </div>
+                    <div class="space-y-2">
+                        @foreach (($lifestylePlan['meals'] ?? []) as $meal)
+                            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                                <div class="flex items-center justify-between gap-2 flex-wrap">
+                                    <span class="text-xs font-semibold text-slate-200">{{ $meal['label'] ?? '' }}</span>
+                                    <span class="text-xs font-bold text-amber-300 font-mono shrink-0">{{ $meal['time'] ?? '' }}</span>
+                                </div>
+                                @if (!empty($meal['advice']))
+                                    <p class="text-[11px] text-slate-400 leading-relaxed">{{ $meal['advice'] }}</p>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+
+                {{-- Exercise & In-Shift Activity Card --}}
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <h3 class="text-sm font-bold text-white">🏃‍♂️ ออกกำลังกาย & กิจกรรมประจำกะ</h3>
+                        @php
+                            $exBadgeTone = !empty($lifestylePlan['is_fatigued'])
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/20 text-emerald-300';
+                        @endphp
+                        <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full {{ $exBadgeTone }} shrink-0">
+                            {{ $lifestylePlan['exercise_badge'] ?? 'Recovery' }}
+                        </span>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="text-xs font-semibold text-slate-200">แผนออกกำลังกาย</span>
+                                <span class="text-xs font-bold text-emerald-300 font-mono shrink-0">{{ $lifestylePlan['exercise_window'] ?? '' }}</span>
+                            </div>
+                            <p class="text-[11px] text-slate-300 leading-relaxed">{{ $lifestylePlan['exercise_mode'] ?? '' }}</p>
+                        </div>
+                        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                            <span class="text-xs font-semibold text-sky-300">💡 ระหว่างกะควรทำอะไร</span>
+                            <p class="text-[11px] text-slate-300 leading-relaxed">{{ $lifestylePlan['activity_tip'] ?? '' }}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        @endif
+
         {{-- Personal Health & Shift Discord Webhook Settings (isolated from Admin work Spidey Bot) --}}
         <div id="health-discord-settings" class="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-950 p-5 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">

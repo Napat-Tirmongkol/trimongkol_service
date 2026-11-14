@@ -158,6 +158,12 @@ class HealthDashboardController extends Controller
         $healthDiscordWebhook = DiscordNotifier::healthWebhook();
 
         $readinessScore = (int) max(25, min(99, $sleepScore + $recoveryScore + $activityScore + $shiftScore));
+        $lifestylePlan = SocShiftHealthAdvisor::buildDailyLifestylePlan(
+            $calendarSummary,
+            is_array($shiftEval['sleep_summary'] ?? null) ? $shiftEval['sleep_summary'] : [],
+            $latest?->steps !== null ? (int) $latest->steps : null,
+            $readinessScore
+        );
 
         $readinessMeta = match (true) {
             $readinessScore >= 85 => [
@@ -225,6 +231,7 @@ class HealthDashboardController extends Controller
             'tomorrowShift',
             'shiftFatigueAlert',
             'bedtimePlan',
+            'lifestylePlan',
             'shiftAlertSnapshot',
             'activeAlertChannels',
             'healthDiscordWebhook',
@@ -335,6 +342,12 @@ class HealthDashboardController extends Controller
         $bedtimeLine = is_array($ctx['bedtimePlan'] ?? null)
             ? ($ctx['bedtimePlan']['short_line'] ?? null)
             : null;
+        $mealsLine = is_array($ctx['lifestylePlan'] ?? null)
+            ? ($ctx['lifestylePlan']['meals_line'] ?? null)
+            : null;
+        $exerciseLine = is_array($ctx['lifestylePlan'] ?? null)
+            ? ($ctx['lifestylePlan']['exercise_line'] ?? null)
+            : null;
 
         return implode("\n", array_filter([
             "🛡️ [SOC Health Radar] 📊 สรุปตารางกะ & สุขภาพจริง (Readiness {$score}/100 · {$scoreLabel})",
@@ -342,6 +355,8 @@ class HealthDashboardController extends Controller
             $nightLine,
             "💤 Watch 7: นอนล่าสุด {$sleepText}{$avgText} · เดิน {$stepsText} · HR {$hrText} ({$syncText})",
             $bedtimeLine,
+            $mealsLine,
+            $exerciseLine,
             $adviceLine,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));

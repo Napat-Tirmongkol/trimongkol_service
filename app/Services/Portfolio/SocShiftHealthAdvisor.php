@@ -38,6 +38,7 @@ class SocShiftHealthAdvisor
                 'deep_sleep_minutes' => (int) ($m->deep_sleep_minutes ?? 0),
                 'rem_sleep_minutes'  => (int) ($m->rem_sleep_minutes ?? 0),
                 'resting_heart_rate' => (int) ($m->resting_heart_rate ?? 0),
+                'steps'              => (int) ($m->steps ?? 0),
             ])
             ->all();
 
@@ -68,7 +69,9 @@ class SocShiftHealthAdvisor
         $recentSleep = $sleepSummary['fresh_sleep_minutes'];
         $avg3dSleep = $sleepSummary['avg_3d_sleep_minutes'];
         $hrDelta = $sleepSummary['resting_hr_delta'];
+        $latestSteps = isset($recentMetrics[0]['steps']) ? (int) $recentMetrics[0]['steps'] : null;
         $bedtimePlan = self::calculateBedtimePlan($shiftSummary, $sleepSummary, $now);
+        $lifestylePlan = self::buildDailyLifestylePlan($shiftSummary, $sleepSummary, $latestSteps, null, $now);
 
         if ($nextNightShift !== null) {
             $result = self::evaluateWithUpcomingNightShift(
@@ -79,6 +82,7 @@ class SocShiftHealthAdvisor
                 $sleepSummary
             );
             $result['bedtime_plan'] = $bedtimePlan;
+            $result['lifestyle_plan'] = $lifestylePlan;
 
             return $result;
         }
@@ -109,6 +113,7 @@ class SocShiftHealthAdvisor
                 'target_night_shift' => null,
                 'sleep_summary'      => $sleepSummary,
                 'bedtime_plan'       => $bedtimePlan,
+                'lifestyle_plan'     => $lifestylePlan,
             ];
         }
 
@@ -131,6 +136,7 @@ class SocShiftHealthAdvisor
                 'target_night_shift' => null,
                 'sleep_summary'      => $sleepSummary,
                 'bedtime_plan'       => $bedtimePlan,
+                'lifestyle_plan'     => $lifestylePlan,
             ];
         }
 
@@ -141,6 +147,7 @@ class SocShiftHealthAdvisor
             'target_night_shift' => null,
             'sleep_summary'      => $sleepSummary,
             'bedtime_plan'       => $bedtimePlan,
+            'lifestyle_plan'     => $lifestylePlan,
         ];
     }
 
@@ -163,6 +170,7 @@ class SocShiftHealthAdvisor
             'alert'              => $evaluation['alert'],
             'sleep_summary'      => $evaluation['sleep_summary'],
             'bedtime_plan'       => $evaluation['bedtime_plan'] ?? null,
+            'lifestyle_plan'     => $evaluation['lifestyle_plan'] ?? null,
             'dispatched'         => false,
             'dispatch_status'    => 'skipped',
         ];
@@ -170,7 +178,8 @@ class SocShiftHealthAdvisor
         if ($sleepSynced && $evaluation['should_notify'] && $evaluation['alert'] !== null) {
             $dispatchResult = self::dispatchThrottledNotification(
                 $evaluation['alert'],
-                $evaluation['bedtime_plan'] ?? null
+                $evaluation['bedtime_plan'] ?? null,
+                $evaluation['lifestyle_plan'] ?? null
             );
             $snapshot['dispatched'] = $dispatchResult['sent'];
             $snapshot['dispatch_status'] = $dispatchResult['status'];
@@ -412,6 +421,286 @@ class SocShiftHealthAdvisor
             'cutoff_time'    => '23:30 น.',
             'short_line'     => "🛏️ แผนเข้านอนคืนนี้: {$bedStart->format('H:i')}–{$bedEnd->format('H:i')} น. → ตื่น {$wakeTarget->format('H:i')} น. ({$cyclesLabel}; ไม่เกิน 23:30 น.)",
             'note'           => 'รักษาวงจรการนอนคงที่เพื่อเตรียมรอบกะถัดไป',
+        ];
+    }
+
+    /**
+     * Build shift-aware meal timing, in-shift micro-activities, and recovery/exercise guidance.
+     *
+     * @param array<string, mixed> $shiftSummary
+     * @param array<string, mixed> $sleepSummary
+     * @return array<string, mixed>
+     */
+    public static function buildDailyLifestylePlan(
+        array $shiftSummary,
+        array $sleepSummary,
+        ?int $steps = null,
+        ?int $readinessScore = null,
+        ?Carbon $now = null
+    ): array {
+        $now = ($now ? $now->copy() : Carbon::now(self::TZ))->timezone(self::TZ);
+        $todayShift = is_array($shiftSummary['today_shift'] ?? null) ? $shiftSummary['today_shift'] : null;
+        $rawType = (string) ($todayShift['type'] ?? 'off');
+
+        $latestSleep = $sleepSummary['fresh_sleep_minutes'] ?? $sleepSummary['latest_sleep_minutes'] ?? null;
+        $avg3dSleep = $sleepSummary['avg_3d_sleep_minutes'] ?? null;
+        $isFatigued = ($readinessScore !== null && $readinessScore < 65)
+            || ($latestSleep !== null && $latestSleep < 360)
+            || ($avg3dSleep !== null && $avg3dSleep < 360);
+
+        $stepsCount = $steps !== null ? max(0, $steps) : null;
+        $hasTimedShift = $todayShift
+            && empty($todayShift['is_all_day'])
+            && ! empty($todayShift['end_time'])
+            && ! empty($todayShift['start_time']);
+
+        if (in_array($rawType, ['morning', 'day'], true)) {
+            $regime = 'morning';
+            $clockIn = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['start_time'], (string) ($todayShift['start_formatted'] ?? '08:00'), $now)
+                : $now->copy()->setTime(8, 0, 0);
+            $clockOut = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['end_time'], (string) ($todayShift['end_formatted'] ?? '20:00'), $now)
+                : $now->copy()->setTime(17, 0, 0);
+            $clockIn = $now->copy()->setTime($clockIn->hour, $clockIn->minute, 0);
+            $clockOut = $now->copy()->setTime($clockOut->hour, $clockOut->minute, 0);
+
+            $shiftLabel = $hasTimedShift
+                ? "กะเช้า {$clockIn->format('H:i')}–{$clockOut->format('H:i')} น."
+                : 'กะเช้า (งานกลางวัน)';
+            $bfStart = $clockIn->copy()->subMinutes(60)->format('H:i');
+            $bfEnd = $clockIn->copy()->subMinutes(30)->format('H:i');
+            $isLongShift = $clockOut->hour >= 19;
+            $dinStart = $clockOut->copy()->addMinutes($isLongShift ? 15 : 60);
+            $dinEnd = $dinStart->copy()->addMinutes($isLongShift ? 30 : 45);
+            $clockOutLabel = $clockOut->format('H:i') . ' น.';
+
+            $meals = [
+                [
+                    'time'   => "{$bfStart}–{$bfEnd} น.",
+                    'label'  => 'มื้อเช้า (ก่อนเข้ากะ)',
+                    'advice' => 'โปรตีน + คาร์บเชิงซ้อน อิ่มนาน ลดง่วงหน้าจอ',
+                ],
+                [
+                    'time'   => '12:00–13:00 น.',
+                    'label'  => 'มื้อกลางวัน',
+                    'advice' => $isLongShift
+                        ? 'อาหารสมดุล ไม่หนักแป้ง/หวาน · งดคาเฟอีนหลัง 14:00 น. (รองท้องเบา 16:00 น. ได้)'
+                        : 'อาหารสมดุล ลดหวาน/มัน · งดคาเฟอีนหลัง 14:00 น.',
+                ],
+                [
+                    'time'   => "{$dinStart->format('H:i')}–{$dinEnd->format('H:i')} น.",
+                    'label'  => "มื้อเย็น (หลังเลิกงาน {$clockOutLabel})",
+                    'advice' => $isLongShift
+                        ? 'มื้อเบาย่อยง่าย โปรตีน+ผัก ให้จบก่อนนอนอย่างน้อย 90 นาที'
+                        : 'มื้อหลักสมดุล ลดหวานมัน · งดมื้อดึกหลัง 20:30 น.',
+                ],
+            ];
+            $mealsLine = "🍽️ เวลาทานอาหาร ({$shiftLabel}): เช้า {$bfStart}–{$bfEnd} · กลางวัน 12:00–13:00 · เย็น {$dinStart->format('H:i')}–{$dinEnd->format('H:i')} น. (งดกาแฟหลัง 14:00 น.)";
+
+            if ($isFatigued) {
+                $exStart = $clockOut->copy()->addMinutes(15)->format('H:i');
+                $exEnd = $clockOut->copy()->addMinutes(35)->format('H:i');
+                $exerciseBadge = 'พักฟื้น / เบา (Recovery)';
+                $exerciseMode = 'งดเวท/คาร์ดิโอหนัก — เดินย่อย + ยืดคอ บ่า หลัง 10–15 นาที หลังเลิกงาน';
+                $exerciseWindow = "{$exStart}–{$exEnd} น.";
+            } elseif ($isLongShift) {
+                $exStart = $clockOut->copy()->addMinutes(15)->format('H:i');
+                $exEnd = $clockOut->copy()->addMinutes(40)->format('H:i');
+                $exerciseBadge = 'ปานกลางสั้นๆ (15–20 นาที)';
+                $exerciseMode = 'เดินเร็วหรือบอดี้เวทเบา 15–20 นาที (เลี่ยงออกหนักใกล้เวลานอน)';
+                $exerciseWindow = "{$exStart}–{$exEnd} น. หรือ {$clockIn->copy()->subMinutes(75)->format('H:i')} น. ก่อนเข้ากะ";
+            } else {
+                $exStart = $clockOut->copy()->addMinutes(30)->format('H:i');
+                $exEnd = $clockOut->copy()->addMinutes(90)->format('H:i');
+                $exerciseBadge = 'Zone 2 / Weight (30–45 นาที)';
+                $exerciseMode = 'วิ่ง Zone 2 หรือเวทเทรนนิ่ง 30–45 นาที หลังเลิกงาน';
+                $exerciseWindow = "{$exStart}–{$exEnd} น.";
+            }
+
+            $activityTip = 'ระหว่างกะลุกเดิน/พักสายตา 3–5 นาทีทุก 1 ชม. + ดื่มน้ำ ~200 ml/ชม.';
+        } elseif ($rawType === 'night') {
+            $regime = 'night';
+            $startParsed = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['start_time'], (string) ($todayShift['start_formatted'] ?? '20:00'), $now)
+                : $now->copy()->setTime(20, 0, 0);
+            $endParsed = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['end_time'], (string) ($todayShift['end_formatted'] ?? '08:00'), $now)
+                : $now->copy()->setTime(8, 0, 0);
+            $nightIn = $now->copy()->setTime($startParsed->hour >= 18 ? $startParsed->hour : 20, $startParsed->minute, 0);
+            $nightOut = $now->copy()->setTime($endParsed->hour <= 12 ? $endParsed->hour : 8, $endParsed->minute, 0);
+
+            $shiftLabel = "กะดึก {$nightIn->format('H:i')}–{$nightOut->format('H:i')} น.";
+            $preStart = $nightIn->copy()->subMinutes(90)->format('H:i');
+            $preEnd = $nightIn->copy()->subMinutes(45)->format('H:i');
+            $postStart = $nightOut->copy()->addMinutes(15)->format('H:i');
+            $postEnd = $nightOut->copy()->addMinutes(45)->format('H:i');
+
+            $meals = [
+                [
+                    'time'   => "{$preStart}–{$preEnd} น.",
+                    'label'  => 'มื้อหลัก (ก่อนเข้ากะดึก)',
+                    'advice' => 'โปรตีน + คาร์บเชิงซ้อน เพื่อมีแรงตลอดกะ · คาเฟอีนจิบเฉพาะครึ่งกะแรก',
+                ],
+                [
+                    'time'   => '00:30–01:30 น.',
+                    'label'  => 'มื้อเบาระหว่างเวร',
+                    'advice' => 'ของว่างย่อยง่าย (ไข่ต้ม/โยเกิร์ต/ผลไม้) เลี่ยงทอดจัด · งดกาแฟหลัง 02:00 น.',
+                ],
+                [
+                    'time'   => "{$postStart}–{$postEnd} น.",
+                    'label'  => 'มื้อเช้า (หลังออกเวร)',
+                    'advice' => 'มื้อเบาอุ่นๆ ก่อนปิดไฟนอนกลางวัน หลีกเลี่ยงมื้อหนัก/มันจัด',
+                ],
+            ];
+            $mealsLine = "🍽️ เวลาทานอาหาร ({$shiftLabel}): ก่อนเวร {$preStart}–{$preEnd} · มื้อเบากลางดึก 00:30–01:30 · หลังเวร {$postStart}–{$postEnd} น. (งดกาแฟหลัง 02:00 น.)";
+
+            if ($isFatigued) {
+                $exerciseBadge = 'พักฟื้น / ยืดเหยียดเท่านั้น';
+                $exerciseMode = 'งดออกกำลังกายหนัก — ยืดกล้ามเนื้อคอ/หลัง 10 นาทีลดคอร์ติซอลก่อนนอน';
+                $exerciseWindow = "ก่อนเวร {$nightIn->copy()->subMinutes(120)->format('H:i')} น. หรือหลังออกเวร {$nightOut->format('H:i')} น. (เบา 10 นาที)";
+            } else {
+                $exerciseBadge = 'คาร์ดิโอเบา / ยืดเหยียด (20–30 นาที)';
+                $exerciseMode = 'เดินเร็วหรือบอดี้เวทปานกลางก่อนเข้ากะ (งดซ้อมหนักตอนเช้าหลังออกเวร)';
+                $exerciseWindow = "{$nightIn->copy()->subMinutes(150)->format('H:i')}–{$nightIn->copy()->subMinutes(105)->format('H:i')} น.";
+            }
+
+            $activityTip = 'ระหว่างกะดึกลุกเดินยืดขาทุก 60 นาที ดื่มน้ำสม่ำเสมอ และลดแสงจอหลัง 05:00 น.';
+        } elseif ($rawType === 'afternoon') {
+            $regime = 'afternoon';
+            $aftStart = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['start_time'], (string) ($todayShift['start_formatted'] ?? '14:00'), $now)
+                : $now->copy()->setTime(14, 0, 0);
+            $aftEnd = $hasTimedShift
+                ? self::parseShiftCarbon((string) $todayShift['end_time'], (string) ($todayShift['end_formatted'] ?? '22:00'), $now)
+                : $now->copy()->setTime(22, 0, 0);
+            $aftStart = $now->copy()->setTime($aftStart->hour, $aftStart->minute, 0);
+            $aftEnd = $now->copy()->setTime($aftEnd->hour, $aftEnd->minute, 0);
+
+            $shiftLabel = $hasTimedShift
+                ? "กะบ่าย {$aftStart->format('H:i')}–{$aftEnd->format('H:i')} น."
+                : 'กะบ่าย';
+            $postSnack = $aftEnd->copy()->addMinutes(15)->format('H:i');
+
+            $meals = [
+                [
+                    'time'   => '11:30–12:30 น.',
+                    'label'  => 'มื้อกลางวัน (ก่อนเข้ากะ)',
+                    'advice' => 'มื้อหลักโปรตีน+ผัก · ดื่มกาแฟได้ไม่เกิน 15:00 น.',
+                ],
+                [
+                    'time'   => '17:30–18:30 น.',
+                    'label'  => 'มื้อเย็นระหว่างกะ',
+                    'advice' => 'มื้อสมดุล เลี่ยงแป้งขัดสี/น้ำตาลเพื่อไม่ให้ง่วงช่วงค่ำ',
+                ],
+                [
+                    'time'   => "{$postSnack} น.",
+                    'label'  => 'หลังเลิกกะ (ถ้าหิว)',
+                    'advice' => 'เฉพาะของว่างเบาๆ (นม/โยเกิร์ต) งดอาหารหนักก่อนนอน',
+                ],
+            ];
+            $mealsLine = "🍽️ เวลาทานอาหาร ({$shiftLabel}): ก่อนเวร 11:30–12:30 · มื้อเย็น 17:30–18:30 · หลังเวร {$postSnack} น. เฉพาะของเบา (งดกาแฟหลัง 15:00 น.)";
+
+            if ($isFatigued) {
+                $exerciseBadge = 'พักฟื้น / เดินเบา 15–20 นาที';
+                $exerciseMode = 'เดินรับแดดเช้าเบาๆ + ยืดเหยียด 15–20 นาที (เก็บแรงเข้ากะบ่าย)';
+                $exerciseWindow = '09:30–10:15 น.';
+            } else {
+                $exerciseBadge = 'Zone 2 / Weight ช่วงเช้า (30–45 นาที)';
+                $exerciseMode = 'เวทเทรนนิ่งหรือวิ่ง Zone 2 ช่วงเช้าก่อนเตรียมตัวเข้ากะ';
+                $exerciseWindow = '09:30–10:30 น.';
+            }
+
+            $activityTip = 'รับแสงแดดช่วงเช้าก่อนทำงาน และลุกยืดกล้ามเนื้อทุก 1 ชม. ระหว่างกะ';
+        } elseif ($rawType === 'wfh') {
+            $regime = 'wfh';
+            $shiftLabel = 'Work From Home';
+
+            $meals = [
+                [
+                    'time'   => '08:00–08:30 น.',
+                    'label'  => 'มื้อเช้า',
+                    'advice' => 'โปรตีน + กาแฟช่วงเช้า ไม่ดื่มกาแฟหลัง 14:00 น.',
+                ],
+                [
+                    'time'   => '12:00–13:00 น.',
+                    'label'  => 'มื้อกลางวัน',
+                    'advice' => 'ลุกออกจากโต๊ะกินข้าวตรงเวลา ลดน้ำตาลช่วงบ่าย',
+                ],
+                [
+                    'time'   => '18:30–19:30 น.',
+                    'label'  => 'มื้อเย็น',
+                    'advice' => 'โปรตีน+ผัก ห่างเวลานอน ≥2 ชม. งดขนมจุบจิบหน้าจอ',
+                ],
+            ];
+            $mealsLine = '🍽️ เวลาทานอาหาร (WFH): เช้า 08:00–08:30 · กลางวัน 12:00–13:00 · เย็น 18:30–19:30 น. (งดกาแฟหลัง 14:00 น.)';
+
+            if ($isFatigued) {
+                $exerciseBadge = 'พักฟื้น / ยืดเหยียด 15 นาที';
+                $exerciseMode = 'เดินย่อย + ยืดคอ-บ่า-สะโพก 15 นาทีหลังเลิกงาน';
+                $exerciseWindow = '17:30–18:00 น.';
+            } else {
+                $exerciseBadge = 'Zone 2 / Weight (30–45 นาที)';
+                $exerciseMode = 'ออกกำลังกาย 30–45 นาทีหลังปิดคอม เติมก้าวเดินให้ครบเป้า';
+                $exerciseWindow = '17:30–18:30 น.';
+            }
+
+            $activityTip = 'ลุกเดิน/ยืดกล้ามเนื้อทุก 50 นาที และรับแสงแดดนอกบ้าน 10 นาทีช่วงพักเที่ยง';
+        } else {
+            $regime = 'off';
+            $shiftLabel = 'วันหยุดพักฟื้น (Off)';
+
+            $meals = [
+                [
+                    'time'   => '08:30–09:30 น.',
+                    'label'  => 'มื้อเช้า',
+                    'advice' => 'โปรตีนครบ + ดื่มน้ำ 500 ml กระตุ้นนาฬิกาชีวภาพ · งดกาแฟหลัง 14:00 น.',
+                ],
+                [
+                    'time'   => '12:30–13:30 น.',
+                    'label'  => 'มื้อกลางวัน',
+                    'advice' => 'มื้อหลักสมดุล รีเซ็ตเวลากินให้ตรงจังหวะปกติ',
+                ],
+                [
+                    'time'   => '18:00–19:00 น.',
+                    'label'  => 'มื้อเย็น',
+                    'advice' => 'มื้อเบาย่อยง่าย จบก่อน 19:30 น. เพื่อหลับลึกคืนนี้',
+                ],
+            ];
+            $mealsLine = '🍽️ เวลาทานอาหาร (วันหยุด): เช้า 08:30–09:30 · กลางวัน 12:30–13:30 · เย็น 18:00–19:00 น. (งดกาแฟหลัง 14:00 น.)';
+
+            if ($isFatigued) {
+                $exerciseBadge = 'Active Recovery (เดิน/ยืด 20 นาที)';
+                $exerciseMode = 'เดินรับแดดเช้า 20–30 นาที + ยืดเหยียด งดซ้อมหนักเพื่อคืนหนี้การนอน';
+                $exerciseWindow = '08:30–09:30 น. หรือ 17:00–17:45 น.';
+            } else {
+                $exerciseBadge = 'ออกกำลังกายเต็มรูปแบบ (Zone 2 / Weight)';
+                $exerciseMode = 'คาร์ดิโอ Zone 2 หรือเวทเทรนนิ่ง 40–50 นาที จบก่อนค่ำ';
+                $exerciseWindow = '08:30–10:00 น. หรือ 16:30–18:00 น.';
+            }
+
+            $activityTip = 'รับแสงแดดเช้า 15 นาที พักสายตาจากหน้าจอ และงดงีบบ่ายเกิน 20 นาที';
+        }
+
+        if ($stepsCount !== null && $stepsCount >= 7500) {
+            $activityTip .= ' · วันนี้เดินแล้ว ' . number_format($stepsCount) . ' ก้าว เน้นยืดกล้ามเนื้อขามากกว่าเพิ่มโหลด';
+        } elseif ($stepsCount !== null && $stepsCount < 4000) {
+            $activityTip .= ' · ก้าวสะสม ' . number_format($stepsCount) . ' ก้าว หาจังหวะลุกเดินเพิ่ม';
+        }
+
+        $exerciseLine = "🏃‍♂️ ออกกำลังกาย & กิจกรรม: [{$exerciseBadge}] {$exerciseMode} ({$exerciseWindow}) · {$activityTip}";
+
+        return [
+            'shift_type'      => $regime,
+            'shift_label'     => $shiftLabel,
+            'is_fatigued'     => $isFatigued,
+            'meals'           => $meals,
+            'meals_line'      => $mealsLine,
+            'exercise_badge'  => $exerciseBadge,
+            'exercise_mode'   => $exerciseMode,
+            'exercise_window' => $exerciseWindow,
+            'activity_tip'    => $activityTip,
+            'exercise_line'   => $exerciseLine,
         ];
     }
 
@@ -701,7 +990,7 @@ class SocShiftHealthAdvisor
         ];
     }
 
-    private static function dispatchThrottledNotification(array $alert, ?array $bedtimePlan = null): array
+    private static function dispatchThrottledNotification(array $alert, ?array $bedtimePlan = null, ?array $lifestylePlan = null): array
     {
         $channels = self::activeChannelNames();
         if ($channels === []) {
@@ -739,6 +1028,8 @@ class SocShiftHealthAdvisor
             "📅 กะงาน: {$shiftTitle} ({$shiftTimeLabel})",
             "💤 {$message}",
             $bedtimePlan['short_line'] ?? null,
+            $lifestylePlan['meals_line'] ?? null,
+            $lifestylePlan['exercise_line'] ?? null,
             ($recommended !== '' && ! str_contains($message, $recommended)) ? "✅ แนะนำ: {$recommended}" : null,
             "🔗 ดูรายละเอียด: {$healthUrl}",
         ]));
