@@ -34,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'product' => \App\Http\Middleware\EnsureProductEnabled::class,
             'auth.accounting' => \App\Http\Middleware\EnsureAccountingAuth::class,
             'portfolio.access' => \App\Http\Middleware\EnsurePortfolioAccess::class,
+            'partner.planner' => \App\Http\Middleware\EnsurePartnerPlannerAccess::class,
         ]);
     })
     ->withSchedule(function (Schedule $schedule): void {

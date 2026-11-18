@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Portfolio;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\PartnerPlanner\AuthController as PartnerPlannerAuthController;
+use App\Models\PartnerPlanner\PlannerProfile;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 use Throwable;
@@ -41,14 +44,34 @@ class AuthController extends Controller
 
     public function callback(Request $request)
     {
+        $intent = $request->session()->pull('google_login_intent');
+
         try {
             $googleUser = Socialite::driver('google')->user();
         } catch (Throwable $e) {
+            if ($intent === 'partner_planner') {
+                return redirect()->route('partner-planner.login')
+                    ->with('error', 'การเข้าสู่ระบบด้วย Google ไม่สำเร็จ ลองใหม่อีกครั้งนะ');
+            }
+
             return redirect()->route('portfolio.login')
                 ->with('error', __('app.portfolio.login.error_oauth'));
         }
 
         $email = strtolower((string) $googleUser->getEmail());
+
+        if ($intent === 'partner_planner' && Schema::hasTable('partner_planner_profiles')) {
+            $profile = PlannerProfile::resolveOrCreateForOwner();
+            if (! $email || (! $profile->isGoogleEmailAllowed($email) && ! $this->emailAllowed($email))) {
+                return redirect()->route('partner-planner.login')
+                    ->with('error', 'อีเมล Google นี้ยังไม่ได้รับอนุญาตให้เข้า Planner');
+            }
+
+            PartnerPlannerAuthController::issuePartnerSession($request, $profile, 'google', true, $email);
+
+            return redirect()->route('partner-planner.index')
+                ->with('status', "ยินดีต้อนรับ {$profile->partner_name} 🌸");
+        }
 
         if (! $email || ! $this->emailAllowed($email)) {
             return redirect()->route('portfolio.login')

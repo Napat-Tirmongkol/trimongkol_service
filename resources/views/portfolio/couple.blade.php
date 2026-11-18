@@ -49,6 +49,11 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
+            <a href="{{ route('portfolio.partner-planner.index') }}"
+               class="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition">
+                <span>📅</span>
+                <span>แพลนเนอร์แฟน &amp; คิวว่าง</span>
+            </a>
             <button type="button" @click="openAddModal()"
                     class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-400 hover:to-rose-400 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-md shadow-pink-950/40 transition active:scale-95">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
