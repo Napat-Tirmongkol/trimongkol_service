@@ -598,8 +598,9 @@
                         'short' => 'สุขภาพ & ชีวิต',
                         'icon'  => 'activity',
                         'badge' => 'Watch 7',
-                        'match' => ['portfolio.health.*', 'portfolio.life-goals.*', 'portfolio.journey.*', 'portfolio.fuel.*'],
+                        'match' => ['portfolio.today.*', 'portfolio.health.*', 'portfolio.life-goals.*', 'portfolio.journey.*', 'portfolio.fuel.*'],
                         'items' => [
+                            ['href' => route('portfolio.today.index'),         'match' => 'portfolio.today.*',         'label' => 'Today Cockpit ⚡',                      'short' => 'วันนี้',                                      'icon' => 'sparkles',    'desc' => 'หน้าเปิดวันเดียวจบ: งาน นิสัย อารมณ์ EXP และกะ SOC'],
                             ['href' => route('portfolio.health.index'),        'match' => 'portfolio.health.*',        'label' => 'Health & Bio-Hacker 🏃‍♂️',              'short' => 'สุขภาพ Watch 7',                              'icon' => 'activity',    'desc' => 'สถิติสุขภาพ ก้าวเดิน หัวใจ การนอน Galaxy Watch 7'],
                             ['href' => route('portfolio.life-goals.index'),    'match' => 'portfolio.life-goals.*',    'label' => 'เป้าหมายชีวิต & Roadmap',            'short' => 'เป้าหมายชีวิต',                               'icon' => 'target',      'desc' => 'Life Goals ระยะสั้น กลาง ยาว'],
                             ['href' => route('portfolio.journey.index'),       'match' => 'portfolio.journey.*',       'label' => __('app.portfolio.nav.journey'),       'short' => __('app.portfolio.nav_short.journey'),       'icon' => 'map',         'desc' => 'บันทึกทริปและไทม์ไลน์ชีวิต'],

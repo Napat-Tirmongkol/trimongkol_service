@@ -54,6 +54,7 @@ use App\Http\Controllers\Portfolio\StockAiController as PortfolioStockAiControll
 use App\Http\Controllers\Portfolio\HealthWebhookController as PortfolioHealthWebhookController;
 use App\Http\Controllers\Portfolio\HealthDashboardController as PortfolioHealthDashboardController;
 use App\Http\Controllers\Portfolio\GoogleCalendarController as PortfolioGoogleCalendarController;
+use App\Http\Controllers\Portfolio\TodayCockpitController as PortfolioTodayCockpitController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AssignmentController;
 use App\Http\Controllers\AttendanceController;
@@ -202,6 +203,15 @@ Route::prefix('portfolio')->name('portfolio.')->group(function () {
         Route::post('/life-goals/{goal}/toggle', [PortfolioLifeGoalController::class, 'toggle'])->name('life-goals.toggle');
         Route::post('/life-goals/{goal}/progress', [PortfolioLifeGoalController::class, 'updateProgress'])->name('life-goals.progress');
         Route::delete('/life-goals/{goal}', [PortfolioLifeGoalController::class, 'destroy'])->name('life-goals.destroy');
+
+        // Unified Today Cockpit (Tasks + Habits + Mood Check-in + EXP + SOC Shift)
+        Route::get('/today', [PortfolioTodayCockpitController::class, 'index'])->name('today.index');
+        Route::post('/today/habits', [PortfolioTodayCockpitController::class, 'storeHabit'])->name('today.habits.store');
+        Route::post('/today/habits/{habit}/toggle', [PortfolioTodayCockpitController::class, 'toggleHabit'])->name('today.habits.toggle');
+        Route::delete('/today/habits/{habit}', [PortfolioTodayCockpitController::class, 'destroyHabit'])->name('today.habits.destroy');
+        Route::post('/today/checkin', [PortfolioTodayCockpitController::class, 'saveCheckin'])->name('today.checkin.save');
+        Route::post('/today/tasks', [PortfolioTodayCockpitController::class, 'storeTask'])->name('today.tasks.store');
+        Route::post('/today/tasks/{task}/toggle', [PortfolioTodayCockpitController::class, 'toggleTask'])->name('today.tasks.toggle');
 
         // Fuel Refill Log (บันทึกค่าน้ำมันรถ)
         Route::get('/fuel', [PortfolioFuelController::class, 'index'])->name('fuel.index');
