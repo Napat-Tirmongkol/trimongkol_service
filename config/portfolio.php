@@ -22,4 +22,6 @@ return [
         preg_split('/[\s,]+/', (string) env('PORTFOLIO_ALLOWED_EMAILS', 'napatnom@gmail.com')),
     ))),
 
+    'partner_planner_pin' => env('PARTNER_PLANNER_PIN'),
+
 ];

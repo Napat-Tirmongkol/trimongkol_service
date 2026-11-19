@@ -4,6 +4,25 @@
 
 ---
 
+## 🌸 Partner Daily Planner (`/daily-planner` + `/portfolio/partner-planner`)
+
+เว็บแอป Daily Planner ส่วนตัวสำหรับแฟน โทนพาสเทลสว่างน่ารัก ใช้งานลื่นบนมือถือและติดตั้งลงหน้าจอโฮมเป็น PWA แยกขาดจาก `/portfolio/*` (ไม่เห็นข้อมูลการเงินของ Folk):
+
+- **การเข้าใช้งานแบบแยกสิทธิ์ (`EnsurePartnerPlannerAccess`, `PartnerPlanner\AuthController`)**:
+  - รองรับรหัส PIN (Keypad + คีย์บอร์ด), One-Tap Magic Link (สร้าง + QR Code จาก `/portfolio/partner-planner`), Remember Device Cookie (HMAC ผูกกับ `auth_version` เตะออกทุกเครื่องได้ทันที), และ Google OAuth ผ่าน allowlist เฉพาะทางของ Planner โดยไม่สร้างหรือเปิดสิทธิ์ `/portfolio/*`
+  - อัปเดต `EnsureUserSessionContext` ให้ยกเว้น `/daily-planner*` สำหรับ admin context
+- **5 หมวดหลักใน `/daily-planner`**:
+  1. **วันนี้ (`Today`)**: Quick Mood, ตัวนับดื่มน้ำ (`+250 ml`), **Top 3 Priorities** (จำกัดวันละ 3 ข้อ), **Daily Time-Blocks** พร้อมสีพาสเทล/เวลา/สถานที่, **To-Do List + Backlog**, และการเทียบ **"เวลาว่างตรงกันกับโฟล์ค"** (`App\Services\PartnerPlanner\CoupleScheduleMatcher`)
+  2. **ปฏิทิน (`Calendar`)**: สลับมุมมองรายสัปดาห์ / รายเดือน แสดงนัดหมาย เตือนความจำ ตารางกะงานโฟล์ค และไฮไลต์วันรอบเดือน + แจ้งเตือนบนเบราว์เซอร์ (Notification API)
+  3. **สุขภาพ & ใจ (`Wellness`)**: **Habit Tracker** ตาราง 7 วัน, บันทึกอารมณ์/พลังงาน/การนอน/Gratitude/ไดอารี่ส่วนตัว, และ **Period & Cycle Tracker** คำนวณเฟสรอบเดือนและคาดการณ์รอบถัดไป
+  4. **เงินเบาๆ (`Money`)**: บันทึกรายรับ-รายจ่ายส่วนตัวแยกหมวดหมู่ + แถบงบประมาณรายเดือน
+  5. **ตั้งค่า & PWA (`Settings`)**: เลือกธีมพาสเทล 4 โทน (`blossom`, `lavender`, `matcha`, `peach`), ปรับเป้าหมายน้ำ/งบ/รอบเดือน, ตั้งค่าความเป็นส่วนตัว (`share_folk_shifts`, `share_cycle_care_hint`), เปลี่ยน PIN และ Manifest/Service Worker แยกเฉพาะ (`/daily-planner/manifest.webmanifest`, `/daily-planner/sw.js`)
+- **ฝั่ง Folk (`/portfolio/partner-planner` + เมนู Couple Space)**:
+  - จัดการ PIN, Google Email ที่อนุญาต, สร้าง Magic Link + QR Code, เตะออกจากทุกเครื่อง, ดูรายการที่แฟนกดแชร์ (`share_with_folk = true`) และตารางจับคู่เวลาว่าง 7 วันข้างหน้า
+- ⚠️ หลัง deploy: **Pull → Run migrations → Clear caches** ที่ `/admin/system` (มี 6 ตารางใหม่: `partner_planner_*`)
+
+---
+
 ## 🛡️ SOC Intelligence Hub (Phase 2–3): KQL Quick Finder & Watch 7 Night-Shift Rest Radar
 
 - **Phase 2 — ค้นหา KQL ด่วน + One-Click Copy บน `/portfolio/brain`**:

@@ -34,6 +34,8 @@ use App\Http\Controllers\Admin\RoleController as AdminRoleController;
 use App\Http\Controllers\Admin\NotificationController as AdminNotificationController;
 use App\Http\Controllers\Admin\SystemController as AdminSystemController;
 use App\Http\Controllers\Admin\WorkspaceController as AdminWorkspaceController;
+use App\Http\Controllers\PartnerPlanner\AuthController as PartnerPlannerAuthController;
+use App\Http\Controllers\PartnerPlanner\PlannerController as PartnerPlannerController;
 use App\Http\Controllers\Portfolio\AuthController as PortfolioAuthController;
 use App\Http\Controllers\Portfolio\DashboardController as PortfolioDashboardController;
 use App\Http\Controllers\Portfolio\TransactionController as PortfolioTransactionController;
@@ -47,6 +49,7 @@ use App\Http\Controllers\Portfolio\GooglePhotosController as PortfolioGooglePhot
 use App\Http\Controllers\Portfolio\LifeGoalController as PortfolioLifeGoalController;
 use App\Http\Controllers\Portfolio\SecondBrainController as PortfolioSecondBrainController;
 use App\Http\Controllers\Portfolio\CoupleController as PortfolioCoupleController;
+use App\Http\Controllers\Portfolio\PartnerPlannerController as PortfolioPartnerPlannerController;
 use App\Http\Controllers\Portfolio\PersonaController as PortfolioPersonaController;
 use App\Http\Controllers\Portfolio\CommandCenterController as PortfolioCommandCenterController;
 use App\Http\Controllers\Portfolio\SubscriptionController as PortfolioSubscriptionController;
@@ -238,6 +241,12 @@ Route::prefix('portfolio')->name('portfolio.')->group(function () {
         Route::post('/couple/{item}/savings', [PortfolioCoupleController::class, 'updateSavings'])->name('couple.savings');
         Route::delete('/couple/{item}', [PortfolioCoupleController::class, 'destroy'])->name('couple.destroy');
 
+        // Partner Daily Planner Setup & Shared Schedule Sync (ตารางแฟน & คิวว่างตรงกัน)
+        Route::get('/partner-planner', [PortfolioPartnerPlannerController::class, 'index'])->name('partner-planner.index');
+        Route::post('/partner-planner/config', [PortfolioPartnerPlannerController::class, 'updateConfig'])->name('partner-planner.config');
+        Route::post('/partner-planner/magic-link', [PortfolioPartnerPlannerController::class, 'generateMagicLink'])->name('partner-planner.magic-link');
+        Route::post('/partner-planner/revoke', [PortfolioPartnerPlannerController::class, 'revokeDevices'])->name('partner-planner.revoke');
+
         // Personal Profile (User Manual of Me / นิสัย & ตัวตน)
         Route::get('/persona', [PortfolioPersonaController::class, 'index'])->name('persona.index');
         Route::post('/persona', [PortfolioPersonaController::class, 'update'])->name('persona.update');
@@ -292,6 +301,43 @@ Route::prefix('portfolio')->name('portfolio.')->group(function () {
     Route::post('/health/webhook', [PortfolioHealthWebhookController::class, 'handle'])->name('health.webhook');
     Route::get('/health/test', [PortfolioHealthWebhookController::class, 'test'])->name('health.test');
 });
+
+// Partner Daily Planner — isolated pastel PWA workspace for partner (PIN / Magic Link / allowed Google email)
+Route::prefix('daily-planner')->name('partner-planner.')->group(function () {
+    Route::get('/manifest.webmanifest', [PartnerPlannerController::class, 'manifest'])->name('manifest');
+    Route::get('/sw.js', [PartnerPlannerController::class, 'serviceWorker'])->name('sw');
+    Route::get('/login', [PartnerPlannerAuthController::class, 'showLogin'])->name('login');
+    Route::post('/auth/pin', [PartnerPlannerAuthController::class, 'loginWithPin'])
+        ->middleware('throttle:10,1')
+        ->name('auth.pin');
+    Route::get('/auth/google', [PartnerPlannerAuthController::class, 'redirectGoogle'])->name('auth.google');
+    Route::post('/auth/setup-pin', [PartnerPlannerAuthController::class, 'setupInitialPin'])->name('auth.setup-pin');
+    Route::get('/magic/{token}', [PartnerPlannerAuthController::class, 'loginWithMagic'])
+        ->middleware('throttle:10,1')
+        ->name('magic');
+    Route::post('/logout', [PartnerPlannerAuthController::class, 'logout'])->name('logout');
+
+    Route::middleware('partner.planner')->group(function () {
+        Route::get('/', [PartnerPlannerController::class, 'index'])->name('index');
+        Route::post('/items', [PartnerPlannerController::class, 'storeItem'])->name('items.store');
+        Route::patch('/items/{item}', [PartnerPlannerController::class, 'updateItem'])->name('items.update');
+        Route::post('/items/{item}/toggle', [PartnerPlannerController::class, 'toggleItem'])->name('items.toggle');
+        Route::delete('/items/{item}', [PartnerPlannerController::class, 'destroyItem'])->name('items.destroy');
+
+        Route::post('/habits', [PartnerPlannerController::class, 'storeHabit'])->name('habits.store');
+        Route::post('/habits/{habit}/toggle', [PartnerPlannerController::class, 'toggleHabit'])->name('habits.toggle');
+        Route::delete('/habits/{habit}', [PartnerPlannerController::class, 'destroyHabit'])->name('habits.destroy');
+
+        Route::post('/daily-log', [PartnerPlannerController::class, 'saveDailyLog'])->name('daily-log.save');
+        Route::post('/water', [PartnerPlannerController::class, 'adjustWater'])->name('water.adjust');
+
+        Route::post('/expenses', [PartnerPlannerController::class, 'storeExpense'])->name('expenses.store');
+        Route::delete('/expenses/{expense}', [PartnerPlannerController::class, 'destroyExpense'])->name('expenses.destroy');
+
+        Route::post('/settings', [PartnerPlannerController::class, 'updateSettings'])->name('settings.update');
+    });
+});
+Route::redirect('/my-planner', '/daily-planner');
 
 // Root API Health Endpoints for mobile apps
 Route::post('/api/health/webhook', [PortfolioHealthWebhookController::class, 'handle'])->name('api.health.webhook');
