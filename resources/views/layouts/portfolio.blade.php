@@ -622,12 +622,17 @@
                         ],
                     ],
                     [
-                        'type'  => 'link',
-                        'label' => 'Couple Space 💕',
-                        'short' => 'คู่รัก 💕',
-                        'href'  => route('portfolio.couple.index'),
-                        'match' => 'portfolio.couple.*',
+                        'type'  => 'group',
+                        'key'   => 'couple',
+                        'label' => __('app.portfolio.nav.couple_group'),
+                        'short' => __('app.portfolio.nav_short.couple_group'),
                         'icon'  => 'heart',
+                        'badge' => null,
+                        'match' => ['portfolio.couple.*', 'portfolio.partner-planner.*'],
+                        'items' => [
+                            ['href' => route('portfolio.couple.index'),          'match' => 'portfolio.couple.*',          'label' => __('app.portfolio.nav.couple'),          'short' => __('app.portfolio.nav_short.couple'),          'icon' => 'heart',    'desc' => __('app.portfolio.nav_desc.couple')],
+                            ['href' => route('portfolio.partner-planner.index'), 'match' => 'portfolio.partner-planner.*', 'label' => __('app.portfolio.nav.partner_planner'), 'short' => __('app.portfolio.nav_short.partner_planner'), 'icon' => 'calendar', 'desc' => __('app.portfolio.nav_desc.partner_planner')],
+                        ],
                     ],
                 ];
             @endphp

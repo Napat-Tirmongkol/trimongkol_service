@@ -37,6 +37,8 @@ class EnsureUserSessionContext
                     ! $request->is('admin/*') &&
                     ! $request->is('portfolio') &&
                     ! $request->is('portfolio/*') &&
+                    ! $request->is('daily-planner') &&
+                    ! $request->is('daily-planner/*') &&
                     ! $request->is('logout') &&
                     ! $request->is('impersonate/stop') &&
                     ! $request->is('locale/*')
