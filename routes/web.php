@@ -54,6 +54,7 @@ use App\Http\Controllers\Portfolio\StockAiController as PortfolioStockAiControll
 use App\Http\Controllers\Portfolio\HealthWebhookController as PortfolioHealthWebhookController;
 use App\Http\Controllers\Portfolio\HealthDashboardController as PortfolioHealthDashboardController;
 use App\Http\Controllers\Portfolio\GoogleCalendarController as PortfolioGoogleCalendarController;
+use App\Http\Controllers\Portfolio\YouTubeNotifyController as PortfolioYouTubeNotifyController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AssignmentController;
 use App\Http\Controllers\AttendanceController;
@@ -276,6 +277,17 @@ Route::prefix('portfolio')->name('portfolio.')->group(function () {
         Route::post('/health/discord', [PortfolioHealthDashboardController::class, 'updateDiscord'])->name('health.discord.update');
         Route::post('/health/discord/test', [PortfolioHealthDashboardController::class, 'testDiscord'])->name('health.discord.test');
         Route::post('/health/discord/report', [PortfolioHealthDashboardController::class, 'sendReport'])->name('health.discord.report');
+
+        // YouTube Selected Channels -> Discord Notifier
+        Route::get('/youtube', [PortfolioYouTubeNotifyController::class, 'index'])->name('youtube.index');
+        Route::post('/youtube/discord', [PortfolioYouTubeNotifyController::class, 'updateDiscord'])->name('youtube.discord.update');
+        Route::post('/youtube/discord/test', [PortfolioYouTubeNotifyController::class, 'testDiscord'])->name('youtube.discord.test');
+        Route::post('/youtube/channels', [PortfolioYouTubeNotifyController::class, 'store'])->name('youtube.channels.store');
+        Route::patch('/youtube/channels/{channel}', [PortfolioYouTubeNotifyController::class, 'update'])->name('youtube.channels.update');
+        Route::post('/youtube/channels/{channel}/toggle', [PortfolioYouTubeNotifyController::class, 'toggle'])->name('youtube.channels.toggle');
+        Route::post('/youtube/channels/{channel}/test', [PortfolioYouTubeNotifyController::class, 'testChannel'])->name('youtube.channels.test');
+        Route::delete('/youtube/channels/{channel}', [PortfolioYouTubeNotifyController::class, 'destroy'])->name('youtube.channels.destroy');
+        Route::post('/youtube/check-now', [PortfolioYouTubeNotifyController::class, 'checkNow'])->name('youtube.check-now');
     });
 
     // Health Connect Webhook (Machine-to-Machine API, secured by Bearer Token)
@@ -304,6 +316,7 @@ Route::redirect('/agents', '/portfolio/command-center');
 Route::redirect('/room', '/portfolio/command-center');
 Route::redirect('/command-center', '/portfolio/command-center');
 Route::redirect('/health', '/portfolio/health');
+Route::redirect('/youtube', '/portfolio/youtube');
 
 if (app()->environment('local')) {
     Route::get('/dev-portfolio-login', function () {

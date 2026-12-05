@@ -38,6 +38,51 @@ class DiscordNotifier
         return setting('health.discord_webhook') ?: config('services.health_discord.webhook');
     }
 
+    public static function youtubeEnabled(): bool
+    {
+        return filled(self::youtubeWebhook());
+    }
+
+    /** Optional YouTube-specific webhook override (does not include health/global fallbacks). */
+    public static function youtubeWebhookOverride(): ?string
+    {
+        return setting('youtube.discord_webhook') ?: config('services.youtube_discord.webhook');
+    }
+
+    /**
+     * Resolve YouTube webhook in priority order:
+     * 1. Dedicated YouTube override (`youtube.discord_webhook` / `YOUTUBE_DISCORD_WEBHOOK_URL`)
+     * 2. Existing personal Portfolio/Health Discord webhook (`health.discord_webhook` / `HEALTH_DISCORD_WEBHOOK_URL`)
+     * 3. Global Discord webhook (`discord.webhook` / `DISCORD_WEBHOOK_URL`)
+     */
+    public static function youtubeWebhook(): ?string
+    {
+        return self::youtubeWebhookOverride()
+            ?: self::healthWebhook()
+            ?: self::webhook();
+    }
+
+    /** Identify which config layer supplies the active YouTube webhook: youtube | health | global | null. */
+    public static function youtubeWebhookSource(): ?string
+    {
+        if (filled(self::youtubeWebhookOverride())) {
+            return 'youtube';
+        }
+        if (filled(self::healthWebhook())) {
+            return 'health';
+        }
+        if (filled(self::webhook())) {
+            return 'global';
+        }
+
+        return null;
+    }
+
+    public static function isValidWebhookUrl(?string $url): bool
+    {
+        return filled($url) && (bool) preg_match('#^https://(\w+\.)?discord(app)?\.com/api/webhooks/#', $url);
+    }
+
     /**
      * Post a plain-text message. Returns [ok, message] for the admin test
      * button. Never throws. Pass $webhookUrl to target a dedicated channel.
@@ -107,13 +152,30 @@ class DiscordNotifier
         }
     }
 
+    /** Send a plain-text message strictly to a YouTube Discord webhook (never falls back to global webhook). */
+    public static function sendYoutube(string $text, ?string $webhookUrl = null): array
+    {
+        return self::send($text, $webhookUrl ?: (self::youtubeWebhook() ?? ''));
+    }
+
+    /** Send a rich embed (with optional mention/prefix content) strictly to a YouTube Discord webhook. */
+    public static function sendYoutubeEmbed(array $embed, ?string $webhookUrl = null, ?string $content = null): array
+    {
+        $payload = ['embeds' => [$embed]];
+        if (filled($content)) {
+            $payload['content'] = mb_substr(trim((string) $content), 0, 1900);
+        }
+
+        return self::postPayload($payload, $webhookUrl ?: (self::youtubeWebhook() ?? ''));
+    }
+
     private static function postPayload(array $payload, ?string $url): array
     {
         if (! filled($url)) {
             return [false, 'not_configured'];
         }
 
-        if (! preg_match('#^https://(\w+\.)?discord(app)?\.com/api/webhooks/#', $url)) {
+        if (! self::isValidWebhookUrl($url)) {
             return [false, 'bad_url'];
         }
 

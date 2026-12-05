@@ -69,6 +69,12 @@ return [
         'webhook' => env('HEALTH_DISCORD_WEBHOOK_URL'),
     ],
 
+    // Dedicated Discord incoming webhook for selected YouTube channel alerts
+    // (isolated from Spidey Bot / payment notifications).
+    'youtube_discord' => [
+        'webhook' => env('YOUTUBE_DISCORD_WEBHOOK_URL'),
+    ],
+
     // Google Gemini API — used by the social media auto-post feature.
     // Key is normally set in /admin (encrypted in site_settings); env is a fallback.
     'gemini' => [

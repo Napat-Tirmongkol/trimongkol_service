@@ -598,9 +598,10 @@
                         'short' => 'สุขภาพ & ชีวิต',
                         'icon'  => 'activity',
                         'badge' => 'Watch 7',
-                        'match' => ['portfolio.health.*', 'portfolio.life-goals.*', 'portfolio.journey.*', 'portfolio.fuel.*'],
+                        'match' => ['portfolio.health.*', 'portfolio.youtube.*', 'portfolio.life-goals.*', 'portfolio.journey.*', 'portfolio.fuel.*'],
                         'items' => [
                             ['href' => route('portfolio.health.index'),        'match' => 'portfolio.health.*',        'label' => 'Health & Bio-Hacker 🏃‍♂️',              'short' => 'สุขภาพ Watch 7',                              'icon' => 'activity',    'desc' => 'สถิติสุขภาพ ก้าวเดิน หัวใจ การนอน Galaxy Watch 7'],
+                            ['href' => route('portfolio.youtube.index'),       'match' => 'portfolio.youtube.*',       'label' => 'YouTube → Discord 📺',                'short' => 'YouTube แจ้งเตือน',                           'icon' => 'play',        'desc' => 'แจ้งเตือนคลิปใหม่จากช่องที่เลือกเข้า Discord'],
                             ['href' => route('portfolio.life-goals.index'),    'match' => 'portfolio.life-goals.*',    'label' => 'เป้าหมายชีวิต & Roadmap',            'short' => 'เป้าหมายชีวิต',                               'icon' => 'target',      'desc' => 'Life Goals ระยะสั้น กลาง ยาว'],
                             ['href' => route('portfolio.journey.index'),       'match' => 'portfolio.journey.*',       'label' => __('app.portfolio.nav.journey'),       'short' => __('app.portfolio.nav_short.journey'),       'icon' => 'map',         'desc' => 'บันทึกทริปและไทม์ไลน์ชีวิต'],
                             ['href' => route('portfolio.fuel.index'),          'match' => 'portfolio.fuel.*',          'label' => __('app.portfolio.nav.fuel'),          'short' => __('app.portfolio.nav_short.fuel'),          'icon' => 'fuel',        'desc' => 'บันทึกค่าน้ำมันและอัตราสิ้นเปลือง'],
