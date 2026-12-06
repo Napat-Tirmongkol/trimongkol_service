@@ -269,3 +269,23 @@ FuelLog::query()->where('fuel_date', '>=', ...)->sum('cost_thb');
 
 #### 3. บทเรียนที่ได้รับ (Lessons Learned)
 - ห้ามใช้ fallback heuristic จากชั่วโมง (`00:00`) ก่อนตรวจคำสำคัญ (keyword classification) และต้องแยก all-day event ออกจาก timed event รวมถึงระบุ timezone `Asia/Bangkok` ให้ชัดเมื่อ `config('app.timezone')` เป็น `UTC`
+
+---
+
+### Incident #011: YouTube Live Stream Alert Not Triggered Due to Missing Production Scheduler / Cron
+- **วันที่/เวลา:** 2026-12-06 07:15 (GMT+7)
+- **ประเภท:** Production Operations / Missing Cron Trigger
+- **ไฟล์ที่เกิดเหตุ:** `bootstrap/app.php`, `routes/web.php`, `app/Http/Controllers/Portfolio/YouTubeNotifyController.php`
+- **ผลกระทบ:** ช่อง YouTube **Lung-A ลุงเอ** (`UCzf1EbXTHZHK6_G-Q-MT3vw`) ขึ้นไลฟ์สดเมื่อ `2026-12-06 02:15 น.` (`kaq0xcj4lWA`) บน YouTube RSS Feed ตามปกติ แต่ไม่มีแจ้งเตือนเด้งเข้า Discord บนโปรดักชั่น (`trimongkol.com`)
+
+#### 1. สาเหตุ (Root Cause)
+1. YouTube Atom RSS Feed ทำงานปกติและตรวจพบวิดีโอใหม่ในฟีดได้จริง
+2. บนเซิร์ฟเวอร์ Plesk (`trimongkol.com`) ไม่มี Scheduled Task รัน `scheduler.php` และใน `cron-job.org` ยังไม่มีงานสำหรับเรียก `trimongkol.com` จึงไม่มีตัวปลุกคำสั่ง `youtube:check-feeds` เป็นระยะ (ประกอบกับยังไม่ได้รัน migrations บน production DB)
+
+#### 2. การแก้ไข (Resolution)
+1. เพิ่ม HTTP cron endpoint `GET /api/youtube/cron` ใน `routes/web.php` และ `YouTubeNotifyController::cron()` ที่ป้องกันด้วย `YOUTUBE_CRON_TOKEN` (`hash_equals`) โดยคืน `401` เมื่อโทเคนไม่ตรง, `503` เมื่อยังไม่ migrate ตาราง, และ `200` พร้อมผลเช็กรายช่องเมื่อรันสำเร็จ
+2. ตั้งค่า `YOUTUBE_CRON_TOKEN` ใน `.env` ของ Production (Plesk) และ Local (ไม่เก็บลง Git)
+3. สร้างงานใน `cron-job.org` ให้ยิง `GET https://trimongkol.com/api/youtube/cron?token=...` อัตโนมัติทุก 5 นาที
+
+#### 3. บทเรียนที่ได้รับ (Lessons Learned)
+- ฟีเจอร์ที่พึ่งพา Laravel Scheduler บน Shared/Plesk hosting ต้องตรวจสอบและผูกตัวปลุก Cron จริง (Plesk Scheduled Task หรือ `cron-job.org` ผ่าน token-protected endpoint) พร้อมทดสอบยิงจริงบน Production ทุกครั้งหลัง Deploy

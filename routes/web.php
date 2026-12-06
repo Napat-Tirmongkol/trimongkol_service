@@ -344,6 +344,7 @@ Route::redirect('/my-planner', '/daily-planner');
 // Root API Health Endpoints for mobile apps
 Route::post('/api/health/webhook', [PortfolioHealthWebhookController::class, 'handle'])->name('api.health.webhook');
 Route::get('/api/health/test', [PortfolioHealthWebhookController::class, 'test'])->name('api.health.test');
+Route::get('/api/youtube/cron', [PortfolioYouTubeNotifyController::class, 'cron'])->name('api.youtube.cron');
 
 // Short URL aliases for Personal Life Dashboard
 Route::redirect('/life', '/portfolio');

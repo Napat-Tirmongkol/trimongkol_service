@@ -9,6 +9,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\Notifications\DiscordNotifier;
 use App\Services\Portfolio\YouTubeFeedService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -332,5 +333,71 @@ class YouTubeNotifyController extends Controller
         return $ok
             ? back()->with('status', "ส่งตัวอย่างแจ้งเตือนของช่อง {$channel->name} เข้า Discord แล้ว")
             : back()->with('error', 'ส่งตัวอย่างไม่สำเร็จ: ' . DiscordNotifier::translateError($reason));
+    }
+
+    /**
+     * Token-protected HTTP endpoint for external cron schedulers (e.g. cron-job.org).
+     */
+    public function cron(Request $request, YouTubeFeedService $service): JsonResponse
+    {
+        $expected = trim((string) config('services.youtube_discord.cron_token', ''));
+        $provided = trim((string) ($request->query('token') ?: $request->bearerToken() ?: ''));
+
+        if ($expected === '' || $provided === '' || ! hash_equals($expected, $provided)) {
+            return response()->json([
+                'ok'      => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
+        if (! Schema::hasTable('portfolio_youtube_channels')) {
+            return response()->json([
+                'ok'       => false,
+                'migrated' => false,
+                'message'  => 'YouTube tables are not migrated yet',
+            ], 503);
+        }
+
+        $channels = YouTubeChannel::query()
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get();
+
+        $totalNotified = 0;
+        $totalSkippedShorts = 0;
+        $totalFailed = 0;
+        $channelSummaries = [];
+
+        foreach ($channels as $channel) {
+            $result = $service->checkChannel($channel);
+            $totalNotified += $result['notified'];
+            $totalSkippedShorts += $result['skipped_shorts'];
+
+            $failedCount = 0;
+            if (! $result['ok']) {
+                $failedCount = $result['failed'] > 0 ? $result['failed'] : 1;
+                $totalFailed += $failedCount;
+            }
+
+            $channelSummaries[] = [
+                'id'             => $channel->id,
+                'name'           => $channel->name,
+                'ok'             => $result['ok'],
+                'notified'       => $result['notified'],
+                'skipped_shorts' => $result['skipped_shorts'],
+                'failed'         => $failedCount,
+                'error'          => $result['error'],
+            ];
+        }
+
+        return response()->json([
+            'ok'             => $totalFailed === 0,
+            'migrated'       => true,
+            'checked'        => $channels->count(),
+            'notified'       => $totalNotified,
+            'skipped_shorts' => $totalSkippedShorts,
+            'failed'         => $totalFailed,
+            'channels'       => $channelSummaries,
+        ]);
     }
 }

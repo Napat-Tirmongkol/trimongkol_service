@@ -472,4 +472,57 @@ XML;
         Http::assertSent(fn ($req) => $req->url() === self::WEBHOOK_MAIN
             && str_contains($req['embeds'][0]['title'], 'New Stream Live'));
     }
+
+    public function test_api_youtube_cron_requires_valid_token_and_checks_active_channels(): void
+    {
+        $owner = $this->actingOwner();
+        config(['services.youtube_discord.cron_token' => 'secret-cron-token-123']);
+        Setting::updateOrCreate(['key' => 'youtube.discord_webhook'], ['value' => self::WEBHOOK_MAIN]);
+
+        $channel = YouTubeChannel::create([
+            'user_id'         => $owner->id,
+            'channel_id'      => self::CHANNEL_ID_1,
+            'name'            => 'Cron Channel',
+            'channel_url'     => 'https://www.youtube.com/channel/' . self::CHANNEL_ID_1,
+            'is_active'       => true,
+            'last_checked_at' => now()->subMinutes(10),
+        ]);
+
+        YouTubeVideo::create([
+            'youtube_channel_id' => $channel->id,
+            'video_id'           => 'cronOld1',
+            'title'              => 'Old Video',
+            'url'                => 'https://www.youtube.com/watch?v=cronOld1',
+            'was_notified'       => false,
+        ]);
+
+        Http::fake([
+            'https://www.youtube.com/feeds/videos.xml?channel_id=' . self::CHANNEL_ID_1 => Http::response(
+                $this->atomXml('Cron Channel', [
+                    ['id' => 'cronNew2', 'title' => 'Cron New Live', 'published' => '2026-12-06T02:15:00+07:00'],
+                    ['id' => 'cronOld1', 'title' => 'Old Video', 'published' => '2026-12-05T02:15:00+07:00'],
+                ]),
+                200
+            ),
+            'https://discord.com/api/webhooks/*' => Http::response('', 204),
+        ]);
+
+        // Missing / wrong token -> 401
+        $this->getJson(route('api.youtube.cron'))->assertUnauthorized();
+        $this->getJson(route('api.youtube.cron', ['token' => 'wrong']))->assertUnauthorized();
+
+        // Valid token -> 200 and notifies new video
+        $this->getJson(route('api.youtube.cron', ['token' => 'secret-cron-token-123']))
+            ->assertOk()
+            ->assertJson([
+                'ok'       => true,
+                'migrated' => true,
+                'checked'  => 1,
+                'notified' => 1,
+                'failed'   => 0,
+            ]);
+
+        Http::assertSent(fn ($req) => $req->url() === self::WEBHOOK_MAIN
+            && str_contains($req['embeds'][0]['title'], 'Cron New Live'));
+    }
 }

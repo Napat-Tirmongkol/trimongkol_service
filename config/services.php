@@ -72,7 +72,8 @@ return [
     // Dedicated Discord incoming webhook for selected YouTube channel alerts
     // (isolated from Spidey Bot / payment notifications).
     'youtube_discord' => [
-        'webhook' => env('YOUTUBE_DISCORD_WEBHOOK_URL'),
+        'webhook'    => env('YOUTUBE_DISCORD_WEBHOOK_URL'),
+        'cron_token' => env('YOUTUBE_CRON_TOKEN'),
     ],
 
     // Google Gemini API — used by the social media auto-post feature.
